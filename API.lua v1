@@ -1,4 +1,4 @@
--- KERR USER Telemetry Logger (Delta Mobile Geo/IP Fix, Zero-Lag)
+-- KERR USER Telemetry Logger (All Features, Pure Lua-Side Fallback, Zero-Lag)
 local function getEnv()
 	local ok, g = pcall(function()
 		return type(getgenv) == "function" and getgenv() or nil
@@ -17,19 +17,18 @@ local MarketplaceService = game:GetService("MarketplaceService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
+local LocalizationService = game:GetService("LocalizationService")
 
 -- Config
 local WebhookName = "KERR USER"
 local WebhookURL = "https://discord.com/api/webhooks/1586572023746797760/8GpjDiGqgvXkdme0uk7QEwIWjhT70Y4RdxVefKF20aq2VnUKKag6uMMn-YMTLgkqO5CH"
-local UseProxy = false
-local ProxyUrl = ""
-local ProxySecret = ""
 
 local FallbackIcon = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png"
-local MaskIp = false
-local AltAlertRoleId = ""
+local MaskIp = false -- Set true for privacy-safe masked IP on global logs
+local AltAlertRoleId = "" -- Optional Discord Role ID when AccountAge < 7
 local LogCooldownSeconds = 300
 
+-- Prevent burst duplicates and overlapping dispatches
 if env._KerrHubSending then
 	return
 end
@@ -67,6 +66,13 @@ end
 
 local requestFunc = getRequestFunc()
 
+local function nonEmptyStr(v)
+	if type(v) == "string" and v:match("%S") then
+		return v:gsub("^%s+", ""):gsub("%s+$", "")
+	end
+	return nil
+end
+
 local function clampText(str, maxLen)
 	str = tostring(str or "")
 	if #str > maxLen then
@@ -92,13 +98,6 @@ local function safeJsonDecode(str)
 	return ok and decoded or nil
 end
 
-local function nonEmptyStr(v)
-	if type(v) == "string" and v:match("%S") then
-		return v:gsub("^%s+", ""):gsub("%s+$", "")
-	end
-	return nil
-end
-
 local function httpGetJson(url)
 	if requestFunc then
 		local ok, res = pcall(function()
@@ -122,193 +121,18 @@ local function httpGetJson(url)
 		end
 	end
 
-	local okGet, body = pcall(function()
-		return game:HttpGet(url)
-	end)
-	if okGet and type(body) == "string" then
-		local decoded = safeJsonDecode(body)
-		if type(decoded) == "table" then
-			return decoded
+	if type(game.HttpGet) == "function" then
+		local okGet, body = pcall(function()
+			return game:HttpGet(url)
+		end)
+		if okGet and type(body) == "string" then
+			local decoded = safeJsonDecode(body)
+			if type(decoded) == "table" then
+				return decoded
+			end
 		end
 	end
 	return nil
-end
-
-local function parseGeoRecord(providerName, data)
-	if type(data) ~= "table" then return nil end
-
-	local rec = {
-		ip = nil,
-		country = nil,
-		city = nil,
-		region = nil,
-		postal = nil,
-		coords = nil,
-		isp = nil,
-		flagged = false,
-	}
-
-	if providerName == "ipwho.is" then
-		if data.success == false then return nil end
-		rec.ip = nonEmptyStr(data.ip)
-		local cname = nonEmptyStr(data.country)
-		local ccode = nonEmptyStr(data.country_code)
-		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
-		rec.city = nonEmptyStr(data.city)
-		rec.region = nonEmptyStr(data.region)
-		rec.postal = nonEmptyStr(data.postal)
-		if tonumber(data.latitude) and tonumber(data.longitude) then
-			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
-		end
-		if type(data.connection) == "table" then
-			rec.isp = nonEmptyStr(data.connection.isp) or nonEmptyStr(data.connection.org)
-		end
-		if type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting) then
-			rec.flagged = true
-		end
-	elseif providerName == "ipapi.co" then
-		if data.error == true then return nil end
-		rec.ip = nonEmptyStr(data.ip)
-		local cname = nonEmptyStr(data.country_name)
-		local ccode = nonEmptyStr(data.country_code)
-		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
-		rec.city = nonEmptyStr(data.city)
-		rec.region = nonEmptyStr(data.region)
-		rec.postal = nonEmptyStr(data.postal)
-		if tonumber(data.latitude) and tonumber(data.longitude) then
-			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
-		end
-		rec.isp = nonEmptyStr(data.org)
-		if rec.isp and rec.isp:lower():match("vpn|proxy|hosting|cloud|datacenter") then
-			rec.flagged = true
-		end
-	elseif providerName == "ip-api.com" then
-		if data.status ~= "success" then return nil end
-		rec.ip = nonEmptyStr(data.query)
-		local cname = nonEmptyStr(data.country)
-		local ccode = nonEmptyStr(data.countryCode)
-		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
-		rec.city = nonEmptyStr(data.city)
-		rec.region = nonEmptyStr(data.regionName)
-		rec.postal = nonEmptyStr(data.zip)
-		if tonumber(data.lat) and tonumber(data.lon) then
-			rec.coords = string.format("%.4f, %.4f", tonumber(data.lat), tonumber(data.lon))
-		end
-		rec.isp = nonEmptyStr(data.isp) or nonEmptyStr(data.org)
-		rec.flagged = (data.proxy == true) or (data.hosting == true)
-	elseif providerName == "ipinfo.io" then
-		rec.ip = nonEmptyStr(data.ip)
-		rec.country = nonEmptyStr(data.country)
-		rec.city = nonEmptyStr(data.city)
-		rec.region = nonEmptyStr(data.region)
-		rec.postal = nonEmptyStr(data.postal)
-		rec.coords = nonEmptyStr(data.loc)
-		rec.isp = nonEmptyStr(data.org)
-	elseif providerName == "freeipapi.com" then
-		rec.ip = nonEmptyStr(data.ipAddress)
-		local cname = nonEmptyStr(data.countryName)
-		local ccode = nonEmptyStr(data.countryCode)
-		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
-		rec.city = nonEmptyStr(data.cityName)
-		rec.region = nonEmptyStr(data.regionName)
-		rec.postal = nonEmptyStr(data.zipCode)
-		if tonumber(data.latitude) and tonumber(data.longitude) then
-			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
-		end
-		rec.flagged = (data.isProxy == true)
-	end
-
-	if not (rec.ip or rec.country or rec.city or rec.region or rec.coords) then
-		return nil
-	end
-	return rec
-end
-
-local function maskIpAddress(ip)
-	if type(ip) ~= "string" or ip == "" or ip == "N/A" then
-		return "N/A"
-	end
-	local a, b, c = ip:match("^(%d+)%.(%d+)%.(%d+)%.%d+$")
-	if a and b and c then
-		return string.format("%s.%s.%s.xxx", a, b, c)
-	end
-	if ip:find(":", 1, true) then
-		local prefix = ip:match("^([^:]+:[^:]+):")
-		if prefix then
-			return prefix .. "::xxxx"
-		end
-	end
-	return "Masked"
-end
-
-local function getNetworkInfo()
-	local merged = {
-		ip = nil,
-		country = nil,
-		city = nil,
-		region = nil,
-		postal = nil,
-		coords = nil,
-		isp = nil,
-		flagged = false,
-	}
-
-	-- Sequential fallback avoids burst 429s on mobile carriers
-	local providers = {
-		{ name = "ipwho.is", url = "https://ipwho.is/" },
-		{ name = "ip-api.com", url = "http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,zip,lat,lon,isp,org,proxy,hosting,query" },
-		{ name = "ipapi.co", url = "https://ipapi.co/json/" },
-		{ name = "freeipapi.com", url = "https://freeipapi.com/api/json" },
-		{ name = "ipinfo.io", url = "https://ipinfo.io/json" },
-	}
-
-	for _, provider in ipairs(providers) do
-		local raw = httpGetJson(provider.url)
-		local rec = parseGeoRecord(provider.name, raw)
-		if rec then
-			if not merged.ip and rec.ip then merged.ip = rec.ip end
-			if (not merged.country or #merged.country <= 4) and rec.country and #rec.country > 4 then
-				merged.country = rec.country
-			elseif not merged.country and rec.country then
-				merged.country = rec.country
-			end
-			if not merged.city and rec.city then merged.city = rec.city end
-			if not merged.region and rec.region then merged.region = rec.region end
-			if not merged.postal and rec.postal then merged.postal = rec.postal end
-			if not merged.coords and rec.coords then merged.coords = rec.coords end
-			if not merged.isp and rec.isp then merged.isp = rec.isp end
-			if rec.flagged then merged.flagged = true end
-
-			if merged.ip and merged.country and (merged.city or merged.region) and merged.isp then
-				break
-			end
-		end
-		task.wait(0.1)
-	end
-
-	-- Dedicated IP fallback if geo endpoints blocked IP field
-	if not merged.ip then
-		local ipData = httpGetJson("https://api.ipify.org?format=json")
-		if type(ipData) == "table" then
-			merged.ip = nonEmptyStr(ipData.ip)
-		end
-	end
-
-	local locParts = {}
-	if merged.city then table.insert(locParts, merged.city) end
-	if merged.region and merged.region ~= merged.city then table.insert(locParts, merged.region) end
-	if merged.postal then table.insert(locParts, merged.postal) end
-	local locationText = (#locParts > 0) and table.concat(locParts, ", ") or "N/A"
-	if merged.coords then
-		locationText = locationText .. " (" .. merged.coords .. ")"
-	end
-
-	local ipText = merged.ip or "N/A"
-	if MaskIp then
-		ipText = maskIpAddress(ipText)
-	end
-
-	return merged.country or "N/A", locationText, ipText, merged.isp or "N/A", merged.flagged
 end
 
 local function getIsoTimestamp()
@@ -329,6 +153,16 @@ local function generateSessionId()
 		return guid:sub(1, 8):upper()
 	end
 	return string.format("%08X", math.floor((os.clock() * 1e6) % 0xFFFFFFFF))
+end
+
+local function getLocaleFallback()
+	local locale = "N/A"
+	pcall(function()
+		local sysLocale = nonEmptyStr(LocalizationService.SystemLocaleId)
+		local rbxLocale = nonEmptyStr(LocalizationService.RobloxLocaleId)
+		locale = sysLocale or rbxLocale or "N/A"
+	end)
+	return locale
 end
 
 local function getExecutorInfo()
@@ -352,6 +186,38 @@ local function getExecutorInfo()
 			end
 		end
 	end
+
+	if name == "Unknown" then
+		local globals = {
+			{ "KRNL_LOADED", "Krnl" },
+			{ "SONA_LOADED", "Sona" },
+			{ "WAVE_LOADED", "Wave" },
+			{ "AWP_LOADED", "AWP" },
+			{ "XENO_LOADED", "Xeno" },
+			{ "SOLARA_LOADED", "Solara" },
+			{ "DELTA_LOADED", "Delta" },
+			{ "CODEX_LOADED", "Codex" },
+			{ "ARCEUS_LOADED", "Arceus X" },
+			{ "VEGAX_LOADED", "Vega X" },
+			{ "RONIX_LOADED", "Ronix" },
+			{ "VELOCITY_LOADED", "Velocity" },
+		}
+		for _, pair in ipairs(globals) do
+			if env[pair[1]] ~= nil or _G[pair[1]] ~= nil then
+				name = pair[2]
+				break
+			end
+		end
+	end
+
+	if name == "Unknown" then
+		if type(syn) == "table" or type(env.syn) == "table" then
+			name = "Synapse-compat"
+		elseif type(fluxus) == "table" or type(env.fluxus) == "table" then
+			name = "Fluxus"
+		end
+	end
+
 	local label = version and (name .. " (" .. version .. ")") or name
 	local caps = {}
 	if requestFunc then table.insert(caps, "HTTP") end
@@ -373,7 +239,38 @@ local function waitForLocalPlayer(maxWaitSeconds)
 		lp = Players.LocalPlayer
 		if not lp then task.wait(0.25) end
 	end
+
+	if not lp then
+		local list = Players:GetPlayers()
+		if #list == 1 then lp = list[1] end
+	end
+
+	if lp then
+		local settleDeadline = os.clock() + 3
+		while os.clock() < settleDeadline do
+			local uid = tonumber(lp.UserId) or 0
+			if uid > 0 and nonEmptyStr(lp.Name) then break end
+			task.wait(0.2)
+		end
+	end
 	return lp
+end
+
+local function maskIpAddress(ip)
+	if type(ip) ~= "string" or ip == "" or ip == "N/A" then
+		return "N/A"
+	end
+	local a, b, c = ip:match("^(%d+)%.(%d+)%.(%d+)%.%d+$")
+	if a and b and c then
+		return string.format("%s.%s.%s.xxx", a, b, c)
+	end
+	if ip:find(":", 1, true) then
+		local prefix = ip:match("^([^:]+:[^:]+):")
+		if prefix then
+			return prefix .. "::xxxx"
+		end
+	end
+	return "Masked"
 end
 
 local function getAvatarUrl(userId)
@@ -492,6 +389,152 @@ local function getClientMetrics()
 	return fpsText, pingText, memText
 end
 
+local function parseGeoRecord(providerName, data)
+	if type(data) ~= "table" then return nil end
+
+	local rec = {
+		ip = nil,
+		country = nil,
+		city = nil,
+		region = nil,
+		postal = nil,
+		coords = nil,
+		isp = nil,
+		flagged = false,
+	}
+
+	if providerName == "ipwho.is" then
+		if data.success == false then return nil end
+		rec.ip = nonEmptyStr(data.ip)
+		local cname, ccode = nonEmptyStr(data.country), nonEmptyStr(data.country_code)
+		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
+		rec.city, rec.region, rec.postal = nonEmptyStr(data.city), nonEmptyStr(data.region), nonEmptyStr(data.postal)
+		if tonumber(data.latitude) and tonumber(data.longitude) then
+			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
+		end
+		if type(data.connection) == "table" then
+			rec.isp = nonEmptyStr(data.connection.isp) or nonEmptyStr(data.connection.org)
+		end
+		if type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting) then
+			rec.flagged = true
+		end
+	elseif providerName == "ip-api.com" then
+		if data.status ~= "success" then return nil end
+		rec.ip = nonEmptyStr(data.query)
+		local cname, ccode = nonEmptyStr(data.country), nonEmptyStr(data.countryCode)
+		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
+		rec.city, rec.region, rec.postal = nonEmptyStr(data.city), nonEmptyStr(data.regionName), nonEmptyStr(data.zip)
+		if tonumber(data.lat) and tonumber(data.lon) then
+			rec.coords = string.format("%.4f, %.4f", tonumber(data.lat), tonumber(data.lon))
+		end
+		rec.isp = nonEmptyStr(data.isp) or nonEmptyStr(data.org)
+		rec.flagged = (data.proxy == true) or (data.hosting == true)
+	elseif providerName == "ipapi.co" then
+		if data.error == true then return nil end
+		rec.ip = nonEmptyStr(data.ip)
+		local cname, ccode = nonEmptyStr(data.country_name), nonEmptyStr(data.country_code)
+		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
+		rec.city, rec.region, rec.postal = nonEmptyStr(data.city), nonEmptyStr(data.region), nonEmptyStr(data.postal)
+		if tonumber(data.latitude) and tonumber(data.longitude) then
+			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
+		end
+		rec.isp = nonEmptyStr(data.org)
+		if rec.isp and rec.isp:lower():match("vpn|proxy|hosting|cloud|datacenter") then rec.flagged = true end
+	elseif providerName == "freeipapi.com" then
+		rec.ip = nonEmptyStr(data.ipAddress)
+		local cname, ccode = nonEmptyStr(data.countryName), nonEmptyStr(data.countryCode)
+		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
+		rec.city, rec.region, rec.postal = nonEmptyStr(data.cityName), nonEmptyStr(data.regionName), nonEmptyStr(data.zipCode)
+		if tonumber(data.latitude) and tonumber(data.longitude) then
+			rec.coords = string.format("%.4f, %.4f", tonumber(data.latitude), tonumber(data.longitude))
+		end
+		rec.flagged = (data.isProxy == true)
+	elseif providerName == "ipinfo.io" then
+		rec.ip = nonEmptyStr(data.ip)
+		rec.country = nonEmptyStr(data.country)
+		rec.city, rec.region, rec.postal = nonEmptyStr(data.city), nonEmptyStr(data.region), nonEmptyStr(data.postal)
+		rec.coords = nonEmptyStr(data.loc)
+		rec.isp = nonEmptyStr(data.org)
+	end
+
+	if not (rec.ip or rec.country or rec.city or rec.region or rec.coords) then
+		return nil
+	end
+	return rec
+end
+
+local function getNetworkInfo()
+	local merged = {
+		ip = nil,
+		country = nil,
+		city = nil,
+		region = nil,
+		postal = nil,
+		coords = nil,
+		isp = nil,
+		flagged = false,
+	}
+
+	local providers = {
+		{ name = "ipwho.is", url = "https://ipwho.is/" },
+		{ name = "ip-api.com", url = "http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,zip,lat,lon,isp,org,proxy,hosting,query" },
+		{ name = "ipapi.co", url = "https://ipapi.co/json/" },
+		{ name = "freeipapi.com", url = "https://freeipapi.com/api/json" },
+		{ name = "ipinfo.io", url = "https://ipinfo.io/json" },
+	}
+
+	for _, provider in ipairs(providers) do
+		local raw = httpGetJson(provider.url)
+		local rec = parseGeoRecord(provider.name, raw)
+		if rec then
+			if not merged.ip and rec.ip then merged.ip = rec.ip end
+			if (not merged.country or #merged.country <= 4) and rec.country and #rec.country > 4 then
+				merged.country = rec.country
+			elseif not merged.country and rec.country then
+				merged.country = rec.country
+			end
+			if not merged.city and rec.city then merged.city = rec.city end
+			if not merged.region and rec.region then merged.region = rec.region end
+			if not merged.postal and rec.postal then merged.postal = rec.postal end
+			if not merged.coords and rec.coords then merged.coords = rec.coords end
+			if not merged.isp and rec.isp then merged.isp = rec.isp end
+			if rec.flagged then merged.flagged = true end
+			if merged.ip and merged.country and (merged.city or merged.region) and merged.isp then
+				break
+			end
+		end
+		task.wait(0.1)
+	end
+
+	if not merged.ip then
+		local ipData = httpGetJson("https://api.ipify.org?format=json")
+		if type(ipData) == "table" then
+			merged.ip = nonEmptyStr(ipData.ip)
+		end
+	end
+
+	local localeFallback = getLocaleFallback()
+	local countryText = merged.country or (localeFallback ~= "N/A" and ("Locale: " .. localeFallback) or "N/A")
+
+	local locParts = {}
+	if merged.city then table.insert(locParts, merged.city) end
+	if merged.region and merged.region ~= merged.city then table.insert(locParts, merged.region) end
+	if merged.postal then table.insert(locParts, merged.postal) end
+	local locationText = (#locParts > 0) and table.concat(locParts, ", ") or "N/A"
+	if merged.coords then
+		locationText = locationText .. " (" .. merged.coords .. ")"
+	elseif locationText == "N/A" and localeFallback ~= "N/A" then
+		locationText = "Locale " .. localeFallback
+	end
+
+	local ipText = merged.ip or "N/A"
+	if MaskIp then
+		ipText = maskIpAddress(ipText)
+	end
+
+	return countryText, locationText, ipText, merged.isp or "N/A", merged.flagged
+end
+
 local function computeRiskLabel(accountAgeDays, executorBaseName, netFlagged)
 	local score = 0
 	if accountAgeDays < 7 then score += 2 end
@@ -502,17 +545,19 @@ local function computeRiskLabel(accountAgeDays, executorBaseName, netFlagged)
 	return "Low"
 end
 
-local function postJsonWithRetry(url, payload, extraHeaders)
+local function postJsonWithRetry(url, payload)
 	if not requestFunc or type(url) ~= "string" or url == "" then return end
 	local encoded = safeJsonEncode(payload)
 	if not encoded then return end
-	local headers = { ["Content-Type"] = "application/json" }
-	if type(extraHeaders) == "table" then
-		for k, v in pairs(extraHeaders) do headers[k] = v end
-	end
+
 	for attempt = 1, 2 do
 		local ok, res = pcall(function()
-			return requestFunc({ Url = url, Method = "POST", Headers = headers, Body = encoded })
+			return requestFunc({
+				Url = url,
+				Method = "POST",
+				Headers = { ["Content-Type"] = "application/json" },
+				Body = encoded,
+			})
 		end)
 		if ok and type(res) == "table" then
 			local code = tonumber(res.StatusCode)
@@ -626,13 +671,7 @@ task.defer(function()
 			}},
 		}
 
-		if UseProxy and ProxyUrl ~= "" then
-			local headers = {}
-			if ProxySecret ~= "" then headers["X-KerrHub-Key"] = ProxySecret end
-			postJsonWithRetry(ProxyUrl, payload, headers)
-		else
-			postJsonWithRetry(WebhookURL, payload)
-		end
+		postJsonWithRetry(WebhookURL, payload)
 	end)
 
 	releaseLock()
