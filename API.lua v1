@@ -1,4 +1,4 @@
--- KerrHub Telemetry + Dual-Loader Wrapper (Non-blocking, zero-stutter)
+-- KerrHub Telemetry + Dual-Loader Wrapper (Non-blocking, zero-stutter, never drops players)
 local env = (type(getgenv) == "function" and getgenv()) or _G
 
 local HttpService = game:GetService("HttpService")
@@ -17,7 +17,7 @@ local ProxySecret = "" -- Sent as X-KerrHub-Key when UseProxy = true
 local FallbackIcon = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png"
 local MaskIp = true
 local AltAlertRoleId = "" -- Optional Discord Role ID when AccountAge < 7
-local LogCooldownSeconds = 300 -- 5 min cooldown to prevent accidental spam
+local LogCooldownSeconds = 0 -- 0 = har player ka log pakka jayega; spam rokne ke liye 60-300 rakhein
 
 local Loaders = {
 	{
@@ -30,11 +30,52 @@ local Loaders = {
 	},
 }
 
-local requestFunc = (syn and syn.request)
-	or (http and http.request)
-	or http_request
-	or (fluxus and fluxus.request)
-	or request
+local function getRequestFunc()
+	local candidates = {
+		syn and syn.request,
+		http and http.request,
+		http_request,
+		fluxus and fluxus.request,
+		request,
+		krampus and krampus.request,
+		delta and delta.request,
+	}
+	for _, fn in ipairs(candidates) do
+		if type(fn) == "function" then
+			return fn
+		end
+	end
+	return nil
+end
+
+local requestFunc = getRequestFunc()
+
+local function doHttpRequest(opts)
+	if requestFunc then
+		local ok, res = pcall(requestFunc, opts)
+		if ok and type(res) == "table" then
+			return true, res
+		end
+	end
+
+	-- Fallback to HttpService:RequestAsync if available
+	local okAsync, resAsync = pcall(function()
+		return HttpService:RequestAsync({
+			Url = opts.Url,
+			Method = opts.Method or "GET",
+			Headers = opts.Headers or {},
+			Body = opts.Body,
+		})
+	end)
+	if okAsync and type(resAsync) == "table" then
+		return true, {
+			StatusCode = resAsync.StatusCode,
+			Body = resAsync.Body,
+		}
+	end
+
+	return false, nil
+end
 
 local function safeHttpGet(url)
 	if type(game.HttpGet) == "function" then
@@ -45,13 +86,9 @@ local function safeHttpGet(url)
 			return body
 		end
 	end
-	if requestFunc then
-		local ok, res = pcall(function()
-			return requestFunc({ Url = url, Method = "GET" })
-		end)
-		if ok and res and (res.StatusCode == 200 or res.StatusCode == nil) and type(res.Body) == "string" and #res.Body > 0 then
-			return res.Body
-		end
+	local ok, res = doHttpRequest({ Url = url, Method = "GET" })
+	if ok and res and (res.StatusCode == 200 or res.StatusCode == nil) and type(res.Body) == "string" and #res.Body > 0 then
+		return res.Body
 	end
 	return nil
 end
@@ -77,24 +114,17 @@ local function maskIpAddress(ip)
 end
 
 local function getAvatarUrl(userId)
-	if not requestFunc then
-		return FallbackIcon
-	end
-
 	local apiUrl = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds="
 		.. tostring(userId)
 		.. "&size=420x420&format=Png&isCircular=false"
 
-	local ok, res = pcall(function()
-		return requestFunc({ Url = apiUrl, Method = "GET" })
-	end)
-
-	if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
+	local ok, res = doHttpRequest({ Url = apiUrl, Method = "GET" })
+	if ok and res and (res.StatusCode == 200 or res.StatusCode == nil) and type(res.Body) == "string" then
 		local decOk, decoded = pcall(function()
 			return HttpService:JSONDecode(res.Body)
 		end)
 		local img = decOk and decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl
-		if type(img) == "string" and #img > 0 then
+		if type(img) == "string" and img:match("^https?://") then
 			return img
 		end
 	end
@@ -107,21 +137,15 @@ local function getReliableStatus(userId)
 	local statusText = hasJobId and "Online • In Game" or "Online • Private / Studio"
 	local embedColor = 0x2ECC71
 
-	if not requestFunc then
-		return statusText, embedColor
-	end
-
-	local ok, res = pcall(function()
-		return requestFunc({
-			Url = "https://presence.roblox.com/v1/presence/users",
-			Method = "POST",
-			Headers = {
-				["Content-Type"] = "application/json",
-				["Accept"] = "application/json",
-			},
-			Body = HttpService:JSONEncode({ userIds = { tonumber(userId) } }),
-		})
-	end)
+	local ok, res = doHttpRequest({
+		Url = "https://presence.roblox.com/v1/presence/users",
+		Method = "POST",
+		Headers = {
+			["Content-Type"] = "application/json",
+			["Accept"] = "application/json",
+		},
+		Body = HttpService:JSONEncode({ userIds = { tonumber(userId) } }),
+	})
 
 	if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
 		local decOk, decoded = pcall(function()
@@ -187,10 +211,7 @@ local function parseIpApiCo(data)
 	if type(data.city) == "string" and #data.city > 0 then table.insert(parts, data.city) end
 	if type(data.region) == "string" and #data.region > 0 then table.insert(parts, data.region) end
 	local location = (#parts > 0) and table.concat(parts, ", ") or nil
-	local flagged = false
-	if type(data.org) == "string" and data.org:lower():match("vpn|proxy|hosting|cloud|datacenter") then
-		flagged = true
-	end
+	local flagged = type(data.org) == "string" and data.org:lower():match("vpn|proxy|hosting|cloud|datacenter") ~= nil
 	if not ip and not country and not location then return nil end
 	return country, location, ip, flagged
 end
@@ -208,10 +229,7 @@ local function parseIpWhoIs(data)
 	if type(data.city) == "string" and #data.city > 0 then table.insert(parts, data.city) end
 	if type(data.region) == "string" and #data.region > 0 then table.insert(parts, data.region) end
 	local location = (#parts > 0) and table.concat(parts, ", ") or nil
-	local flagged = false
-	if type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting) then
-		flagged = true
-	end
+	local flagged = type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting) or false
 	if not ip and not country and not location then return nil end
 	return country, location, ip, flagged
 end
@@ -237,9 +255,6 @@ end
 local function getNetworkInfo()
 	local ipAddress, country, location = "N/A", "N/A", "N/A"
 	local flagged = false
-	if not requestFunc then
-		return country, location, ipAddress, flagged
-	end
 
 	local providers = {
 		{ url = "https://ipapi.co/json/", parser = parseIpApiCo },
@@ -248,15 +263,13 @@ local function getNetworkInfo()
 	}
 
 	for _, provider in ipairs(providers) do
-		local ok, res = pcall(function()
-			return requestFunc({
-				Url = provider.url,
-				Method = "GET",
-				Headers = { ["Accept"] = "application/json" },
-			})
-		end)
+		local ok, res = doHttpRequest({
+			Url = provider.url,
+			Method = "GET",
+			Headers = { ["Accept"] = "application/json" },
+		})
 
-		if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
+		if ok and res and (res.StatusCode == 200 or res.StatusCode == nil) and type(res.Body) == "string" then
 			local decOk, data = pcall(function()
 				return HttpService:JSONDecode(res.Body)
 			end)
@@ -291,7 +304,7 @@ local function computeRiskLabel(accountAgeDays, executorName, netFlagged)
 end
 
 local function postJson(url, payload, extraHeaders)
-	if not requestFunc or type(url) ~= "string" or url == "" then
+	if type(url) ~= "string" or url == "" then
 		return
 	end
 	local headers = { ["Content-Type"] = "application/json" }
@@ -300,22 +313,40 @@ local function postJson(url, payload, extraHeaders)
 			headers[k] = v
 		end
 	end
-	pcall(function()
-		requestFunc({
+
+	local body = HttpService:JSONEncode(payload)
+	local ok, res = doHttpRequest({
+		Url = url,
+		Method = "POST",
+		Headers = headers,
+		Body = body,
+	})
+
+	-- Retry once if Discord returns 429 rate-limit
+	if ok and res and res.StatusCode == 429 then
+		local retryAfter = 1.5
+		if type(res.Body) == "string" then
+			local decOk, decoded = pcall(function()
+				return HttpService:JSONDecode(res.Body)
+			end)
+			if decOk and type(decoded) == "table" and type(decoded.retry_after) == "number" then
+				retryAfter = math.clamp(decoded.retry_after, 0.5, 5)
+			end
+		end
+		task.wait(retryAfter)
+		doHttpRequest({
 			Url = url,
 			Method = "POST",
 			Headers = headers,
-			Body = HttpService:JSONEncode(payload),
+			Body = body,
 		})
-	end)
+	end
 end
 
--- Track loader health concurrently
+-- 1. Launch both loaders simultaneously off the main frame
 local loaderResults = {}
-local remainingLoaders = #Loaders
-local loaderDoneEvent = Instance.new("BindableEvent")
-
 for i, entry in ipairs(Loaders) do
+	loaderResults[i] = { name = entry.Name, ok = false, err = "pending" }
 	task.defer(function()
 		local ok, err = pcall(function()
 			local body = safeHttpGet(entry.Url)
@@ -337,29 +368,18 @@ for i, entry in ipairs(Loaders) do
 
 		if not ok then
 			warn("[KerrHub] " .. entry.Name .. " failed:", tostring(err))
-		end
-
-		remainingLoaders -= 1
-		if remainingLoaders <= 0 then
-			loaderDoneEvent:Fire()
+			if ErrorWebhookURL ~= "" then
+				postJson(ErrorWebhookURL, {
+					["username"] = "KerrHub Errors",
+					["content"] = "**Loader Failure** (" .. entry.Name .. ") on Place `" .. tostring(game.PlaceId) .. "`:\n```text\n" .. tostring(err) .. "\n```",
+				})
+			end
 		end
 	end)
 end
 
--- Cooldown check for telemetry dispatch
-local nowClock = os.clock()
-local lastLogClock = tonumber(env._KerrHubLastLog) or -math.huge
-local canSendTelemetry = (nowClock - lastLogClock) >= LogCooldownSeconds
-if canSendTelemetry then
-	env._KerrHubLastLog = nowClock
-end
-
--- Non-blocking telemetry task
+-- 2. Non-blocking telemetry task (sends immediately, never waits for slow loaders)
 task.defer(function()
-	if not canSendTelemetry or not requestFunc then
-		return
-	end
-
 	local localPlayer = Players.LocalPlayer
 	if not localPlayer then
 		Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
@@ -369,15 +389,16 @@ task.defer(function()
 		return
 	end
 
-	-- Wait briefly for loader health without delaying UI startup
-	if remainingLoaders > 0 then
-		local timeoutThread = task.delay(6, function()
-			if remainingLoaders > 0 then
-				loaderDoneEvent:Fire()
-			end
-		end)
-		loaderDoneEvent.Event:Wait()
-		pcall(task.cancel, timeoutThread)
+	-- Per-player cooldown so alt/multi-session players are never blocked
+	if LogCooldownSeconds > 0 then
+		env._KerrHubPlayerLogs = env._KerrHubPlayerLogs or {}
+		local key = tostring(localPlayer.UserId)
+		local nowClock = os.clock()
+		local lastClock = tonumber(env._KerrHubPlayerLogs[key]) or -math.huge
+		if (nowClock - lastClock) < LogCooldownSeconds then
+			return
+		end
+		env._KerrHubPlayerLogs[key] = nowClock
 	end
 
 	local gameName = "Unknown Experience"
@@ -410,22 +431,21 @@ task.defer(function()
 	local jobIdText = (type(game.JobId) == "string" and #game.JobId > 0) and game.JobId or "Private / Studio"
 
 	local statusParts = {}
-	local failedDetails = {}
 	for i, entry in ipairs(Loaders) do
 		local res = loaderResults[i]
-		if not res then
-			table.insert(statusParts, entry.Name .. ": PENDING")
+		if not res or res.err == "pending" then
+			table.insert(statusParts, entry.Name .. ": LAUNCHED")
 		elseif res.ok then
 			table.insert(statusParts, entry.Name .. ": OK")
 		else
 			table.insert(statusParts, entry.Name .. ": FAIL")
-			table.insert(failedDetails, entry.Name .. " -> " .. tostring(res.err))
 		end
 	end
 	local loaderHealthText = table.concat(statusParts, " | ")
 
 	local isAltAccount = accountAgeDays < 7
 	local hasRolePing = isAltAccount and (type(AltAlertRoleId) == "string") and AltAlertRoleId:match("^%d+$") ~= nil
+	local embedColor = isAltAccount and 0xE67E22 or statusColor
 
 	local payload = {
 		["username"] = "KerrHub",
@@ -433,7 +453,7 @@ task.defer(function()
 		["content"] = hasRolePing and ("<@&" .. AltAlertRoleId .. "> Alt account detected (< 7 days)") or nil,
 		["allowed_mentions"] = hasRolePing and { roles = { AltAlertRoleId } } or { parse = {} },
 		["embeds"] = {{
-			["color"] = isAltAccount and 0xE67E22 or statusColor,
+			["color"] = embedColor,
 			["author"] = {
 				["name"] = "KERRHUB  •  EXECUTION LOG",
 				["icon_url"] = FallbackIcon,
@@ -480,7 +500,7 @@ task.defer(function()
 			["username"] = "KerrHub",
 			["avatar_url"] = FallbackIcon,
 			["embeds"] = {{
-				["color"] = isAltAccount and 0xE67E22 or statusColor,
+				["color"] = embedColor,
 				["description"] = "Active session in **" .. gameName .. "**",
 				["thumbnail"] = { ["url"] = avatarUrl },
 				["fields"] = {
@@ -491,14 +511,5 @@ task.defer(function()
 			}},
 		}
 		postJson(CompactWebhookURL, compactPayload)
-	end
-
-	if #failedDetails > 0 and ErrorWebhookURL ~= "" then
-		postJson(ErrorWebhookURL, {
-			["username"] = "KerrHub Errors",
-			["content"] = "**Loader Failures** for `" .. tostring(localPlayer.Name) .. "` (`" .. tostring(game.PlaceId) .. "`):\n```text\n"
-				.. table.concat(failedDetails, "\n")
-				.. "\n```",
-		})
 	end
 end)
