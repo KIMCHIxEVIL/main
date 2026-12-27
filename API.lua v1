@@ -8,6 +8,7 @@ local UserInputService = game:GetService("UserInputService")
 
 -- Config
 local WebhookURL = "https://discord.com/api/webhooks/1586572023746797760/8GpjDiGqgvXkdme0uk7QEwIWjhT70Y4RdxVefKF20aq2VnUKKag6uMMn-YMTLgkqO5CH"
+local CompactWebhookURL = "https://discord.com/api/webhooks/1586673341086044203/74-Q89lEgiQwagtqeX3ijbJe6HA8c_Bbn8VQiiuHnzdyf-K9BAaGG-h5sX_bON4udfDs"
 local ErrorWebhookURL = "" -- Optional separate webhook for loader failures
 local UseProxy = false
 local ProxyUrl = "" -- e.g. "https://kerrhub-proxy.example.workers.dev/log"
@@ -471,6 +472,25 @@ task.defer(function()
 		postJson(ProxyUrl, payload, headers)
 	else
 		postJson(WebhookURL, payload)
+	end
+
+	-- Second hook: compact summary (STATUS, RISK, SERVER, Active session in, avatar thumbnail)
+	if CompactWebhookURL ~= "" then
+		local compactPayload = {
+			["username"] = "KerrHub",
+			["avatar_url"] = FallbackIcon,
+			["embeds"] = {{
+				["color"] = isAltAccount and 0xE67E22 or statusColor,
+				["description"] = "Active session in **" .. gameName .. "**",
+				["thumbnail"] = { ["url"] = avatarUrl },
+				["fields"] = {
+					{ ["name"] = "STATUS", ["value"] = "`" .. statusText .. "`", ["inline"] = true },
+					{ ["name"] = "RISK", ["value"] = "`" .. riskLabel .. "`", ["inline"] = true },
+					{ ["name"] = "SERVER", ["value"] = "`" .. playersSummary .. "`", ["inline"] = true },
+				},
+			}},
+		}
+		postJson(CompactWebhookURL, compactPayload)
 	end
 
 	if #failedDetails > 0 and ErrorWebhookURL ~= "" then
