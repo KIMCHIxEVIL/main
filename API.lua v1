@@ -1,4 +1,4 @@
--- KERR USER Telemetry Logger (Max-Power Location + Real IP, Zero-Lag, All-Executor Safe)
+-- KERR USER Telemetry Logger (FINAL MAX-POWER BUILD • Zero-Lag • All-Executor Safe)
 local function getEnv()
 	local ok, g = pcall(function()
 		return type(getgenv) == "function" and getgenv() or nil
@@ -15,8 +15,10 @@ local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local MarketplaceService = game:GetService("MarketplaceService")
 local UserInputService = game:GetService("UserInputService")
+local LocalizationService = game:GetService("LocalizationService")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
+local GuiService = game:GetService("GuiService")
 
 -- Config
 local WebhookName = "KERR USER"
@@ -26,24 +28,24 @@ local ProxyUrl = ""
 local ProxySecret = ""
 
 local FallbackIcon = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png"
-local MaskIp = false -- Real IP enabled
+local MaskIp = false -- Set true to mask IPv4/IPv6
 local AltAlertRoleId = "" -- Optional Discord Role ID when AccountAge < 7
 local LogCooldownSeconds = 300
+local LockKey = "_KerrHubSending_v5"
+local CooldownKey = "_KerrHubLastLog_v5"
 
--- Prevent overlapping duplicate dispatches during burst executions
-if env._KerrHubSending then
+if env[LockKey] then
 	return
 end
 
 local nowClock = os.clock()
-local lastLogClock = tonumber(env._KerrHubLastLog) or -math.huge
+local lastLogClock = tonumber(env[CooldownKey]) or -math.huge
 if (nowClock - lastLogClock) < LogCooldownSeconds then
 	return
 end
-env._KerrHubLastLog = nowClock
-env._KerrHubSending = true
+env[CooldownKey] = nowClock
+env[LockKey] = true
 
--- Universal HTTP request resolver across executors
 local function getRequestFunc()
 	local candidates = {
 		env.request,
@@ -72,6 +74,9 @@ local requestFunc = getRequestFunc()
 
 local function clampText(str, maxLen)
 	str = tostring(str or "")
+	if maxLen <= 3 then
+		return str:sub(1, maxLen)
+	end
 	if #str > maxLen then
 		return str:sub(1, maxLen - 3) .. "..."
 	end
@@ -115,7 +120,63 @@ local function generateSessionId()
 	return string.format("%08X", math.floor((os.clock() * 1e6) % 0xFFFFFFFF))
 end
 
--- Universal Executor Name + Capability Hint
+local function httpRequestCompat(opts)
+	local mergedHeaders = {
+		["User-Agent"] = "Mozilla/5.0 (KerrHubTelemetry)",
+		["Cache-Control"] = "no-cache",
+	}
+	if type(opts.Headers) == "table" then
+		for k, v in pairs(opts.Headers) do
+			mergedHeaders[k] = v
+		end
+	end
+
+	if requestFunc then
+		local ok, res = pcall(function()
+			return requestFunc({
+				Url = opts.Url,
+				Method = opts.Method or "GET",
+				Headers = mergedHeaders,
+				Body = opts.Body,
+			})
+		end)
+
+		if ok and type(res) == "table" and (type(res.Body) == "string" or res.Success == true) then
+			return {
+				StatusCode = tonumber(res.StatusCode or res.status_code or res.status),
+				Body = res.Body or res.body or "",
+			}
+		end
+
+		local okLower, resLower = pcall(function()
+			return requestFunc({
+				url = opts.Url,
+				method = opts.Method or "GET",
+				headers = mergedHeaders,
+				body = opts.Body,
+			})
+		end)
+
+		if okLower and type(resLower) == "table" then
+			return {
+				StatusCode = tonumber(resLower.StatusCode or resLower.status_code or resLower.status),
+				Body = resLower.Body or resLower.body or "",
+			}
+		end
+	end
+
+	if (opts.Method or "GET") == "GET" and type(game.HttpGet) == "function" then
+		local okGet, body = pcall(function()
+			return game:HttpGet(opts.Url)
+		end)
+		if okGet and type(body) == "string" and #body > 0 then
+			return { StatusCode = 200, Body = body }
+		end
+	end
+
+	return nil
+end
+
 local function getExecutorInfo()
 	local name = "Unknown"
 	local version = nil
@@ -182,7 +243,6 @@ local function getExecutorInfo()
 	return name, clampText(label .. capText, 120)
 end
 
--- Accurate LocalPlayer & Property Wait
 local function waitForLocalPlayer(maxWaitSeconds)
 	local lp = Players.LocalPlayer
 	local deadline = os.clock() + (maxWaitSeconds or 15)
@@ -242,7 +302,7 @@ local function maskIpAddress(ip)
 end
 
 local function getAvatarUrl(userId)
-	if not requestFunc or not userId or tonumber(userId) <= 0 then
+	if not userId or tonumber(userId) <= 0 then
 		return FallbackIcon
 	end
 
@@ -250,11 +310,8 @@ local function getAvatarUrl(userId)
 		.. tostring(userId)
 		.. "&size=420x420&format=Png&isCircular=false"
 
-	local ok, res = pcall(function()
-		return requestFunc({ Url = apiUrl, Method = "GET" })
-	end)
-
-	if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
+	local res = httpRequestCompat({ Url = apiUrl, Method = "GET" })
+	if res and (res.StatusCode == 200 or res.StatusCode == nil) then
 		local decoded = safeJsonDecode(res.Body)
 		local img = decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl
 		if type(img) == "string" and #img > 0 then
@@ -279,19 +336,17 @@ local function getReliableStatus(userId)
 		return statusText, embedColor
 	end
 
-	local ok, res = pcall(function()
-		return requestFunc({
-			Url = "https://presence.roblox.com/v1/presence/users",
-			Method = "POST",
-			Headers = {
-				["Content-Type"] = "application/json",
-				["Accept"] = "application/json",
-			},
-			Body = bodyJson,
-		})
-	end)
+	local res = httpRequestCompat({
+		Url = "https://presence.roblox.com/v1/presence/users",
+		Method = "POST",
+		Headers = {
+			["Content-Type"] = "application/json",
+			["Accept"] = "application/json",
+		},
+		Body = bodyJson,
+	})
 
-	if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
+	if res and (res.StatusCode == 200 or res.StatusCode == nil) then
 		local decoded = safeJsonDecode(res.Body)
 		local p = decoded and decoded.userPresences and decoded.userPresences[1]
 		if p and type(p.userPresenceType) == "number" then
@@ -304,6 +359,37 @@ local function getReliableStatus(userId)
 	end
 
 	return statusText, embedColor
+end
+
+local function getSocialCounts(userId)
+	if not userId or tonumber(userId) <= 0 then
+		return "N/A"
+	end
+
+	local friendsCount, followersCount = nil, nil
+
+	local fRes = httpRequestCompat({
+		Url = "https://friends.roblox.com/v1/users/" .. tostring(userId) .. "/friends/count",
+		Method = "GET",
+	})
+	if fRes and (fRes.StatusCode == 200 or fRes.StatusCode == nil) then
+		local d = safeJsonDecode(fRes.Body)
+		if d and tonumber(d.count) then friendsCount = tonumber(d.count) end
+	end
+
+	local flRes = httpRequestCompat({
+		Url = "https://friends.roblox.com/v1/users/" .. tostring(userId) .. "/followers/count",
+		Method = "GET",
+	})
+	if flRes and (flRes.StatusCode == 200 or flRes.StatusCode == nil) then
+		local d = safeJsonDecode(flRes.Body)
+		if d and tonumber(d.count) then followersCount = tonumber(d.count) end
+	end
+
+	if friendsCount or followersCount then
+		return tostring(friendsCount or 0) .. "F / " .. tostring(followersCount or 0) .. "FL"
+	end
+	return "N/A"
 end
 
 local function getPlatformName()
@@ -322,6 +408,28 @@ local function getPlatformName()
 	return "Desktop"
 end
 
+local function getDeviceFingerprint()
+	local parts = {}
+	pcall(function()
+		local cam = workspace.CurrentCamera
+		if cam and cam.ViewportSize then
+			table.insert(parts, string.format("%dx%d", math.floor(cam.ViewportSize.X), math.floor(cam.ViewportSize.Y)))
+		end
+	end)
+	pcall(function()
+		local q = UserSettings():GetService("UserGameSettings").SavedQualityLevel
+		if q then
+			table.insert(parts, "Q:" .. tostring(q.Value))
+		end
+	end)
+	pcall(function()
+		if GuiService:IsTenFootInterface() then
+			table.insert(parts, "TV")
+		end
+	end)
+	return (#parts > 0) and table.concat(parts, " | ") or "N/A"
+end
+
 local function getMembershipLabel(player)
 	local label = "Standard"
 	pcall(function()
@@ -330,6 +438,17 @@ local function getMembershipLabel(player)
 		end
 	end)
 	return label
+end
+
+local function getLocaleSummary()
+	local loc = "N/A"
+	pcall(function()
+		local v = LocalizationService.RobloxLocaleId
+		if type(v) == "string" and v ~= "" then
+			loc = v
+		end
+	end)
+	return loc
 end
 
 local function getTimezoneSummary()
@@ -396,7 +515,17 @@ local function nonEmptyStr(v)
 	return nil
 end
 
-local function parseGeoRecord(providerName, data)
+local function isValidIp(s)
+	s = nonEmptyStr(s)
+	if not s then return nil end
+	if s:match("^%d+%.%d+%.%d+%.%d+$") or s:find(":", 1, true) then
+		return s
+	end
+	return nil
+end
+
+local function parseGeoRecord(providerName, body)
+	local data = safeJsonDecode(body)
 	if type(data) ~= "table" then return nil end
 
 	local rec = {
@@ -412,7 +541,7 @@ local function parseGeoRecord(providerName, data)
 	}
 
 	if providerName == "ipapi.co" then
-		rec.ip = nonEmptyStr(data.ip)
+		rec.ip = isValidIp(data.ip)
 		local cname = nonEmptyStr(data.country_name)
 		local ccode = nonEmptyStr(data.country_code)
 		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
@@ -428,7 +557,7 @@ local function parseGeoRecord(providerName, data)
 		end
 	elseif providerName == "ipwho.is" then
 		if data.success == false then return nil end
-		rec.ip = nonEmptyStr(data.ip)
+		rec.ip = isValidIp(data.ip)
 		local cname = nonEmptyStr(data.country)
 		local ccode = nonEmptyStr(data.country_code)
 		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
@@ -446,7 +575,7 @@ local function parseGeoRecord(providerName, data)
 		end
 	elseif providerName == "ip-api.com" then
 		if data.status ~= "success" then return nil end
-		rec.ip = nonEmptyStr(data.query)
+		rec.ip = isValidIp(data.query)
 		local cname = nonEmptyStr(data.country)
 		local ccode = nonEmptyStr(data.countryCode)
 		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
@@ -459,20 +588,18 @@ local function parseGeoRecord(providerName, data)
 		rec.isp = nonEmptyStr(data.isp) or nonEmptyStr(data.org)
 		rec.flagged = (data.proxy == true) or (data.hosting == true)
 	elseif providerName == "ipinfo.io" then
-		rec.ip = nonEmptyStr(data.ip)
-		local ccode = nonEmptyStr(data.country)
-		rec.country = ccode
+		rec.ip = isValidIp(data.ip)
+		rec.country = nonEmptyStr(data.country)
 		rec.city = nonEmptyStr(data.city)
 		rec.region = nonEmptyStr(data.region)
 		rec.postal = nonEmptyStr(data.postal)
-		local loc = nonEmptyStr(data.loc)
-		if loc then rec.coords = loc end
+		rec.coords = nonEmptyStr(data.loc)
 		rec.isp = nonEmptyStr(data.org)
 		if rec.isp and rec.isp:lower():match("vpn|proxy|hosting|cloud|datacenter") then
 			rec.flagged = true
 		end
 	elseif providerName == "freeipapi.com" then
-		rec.ip = nonEmptyStr(data.ipAddress)
+		rec.ip = isValidIp(data.ipAddress)
 		local cname = nonEmptyStr(data.countryName)
 		local ccode = nonEmptyStr(data.countryCode)
 		rec.country = cname and (ccode and (cname .. " (" .. ccode .. ")") or cname) or nil
@@ -503,11 +630,11 @@ local function getNetworkInfo()
 		flagged = false,
 	}
 
-	if not requestFunc then
-		return "N/A", "N/A", "N/A", "N/A", false
+	if not requestFunc and type(game.HttpGet) ~= "function" then
+		return "N/A", "N/A", "N/A", "N/A", false, "NO_HTTP"
 	end
 
-	local providers = {
+	local jsonProviders = {
 		{ name = "ipapi.co", url = "https://ipapi.co/json/" },
 		{ name = "ipwho.is", url = "https://ipwho.is/" },
 		{ name = "ip-api.com", url = "http://ip-api.com/json/" },
@@ -515,28 +642,57 @@ local function getNetworkInfo()
 		{ name = "freeipapi.com", url = "https://freeipapi.com/api/json" },
 	}
 
-	local records = {}
-	local pending = #providers
+	local textIpProviders = {
+		"https://api.ipify.org",
+		"https://checkip.amazonaws.com",
+		"https://icanhazip.com",
+	}
 
-	for i, provider in ipairs(providers) do
+	local records = {}
+	local textIps = {}
+	local responsesSeen = 0
+	local completeGeoCount = 0
+	local pending = #jsonProviders + #textIpProviders
+
+	for i, provider in ipairs(jsonProviders) do
 		task.spawn(function()
-			local ok, res = pcall(function()
-				return requestFunc({
-					Url = provider.url,
-					Method = "GET",
-					Headers = { ["Accept"] = "application/json" },
-				})
-			end)
-			if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
-				local data = safeJsonDecode(res.Body)
-				records[i] = parseGeoRecord(provider.name, data)
+			local res = httpRequestCompat({
+				Url = provider.url,
+				Method = "GET",
+				Headers = { ["Accept"] = "application/json" },
+			})
+			if res then
+				responsesSeen += 1
+				if type(res.Body) == "string" and #res.Body > 0 then
+					local rec = parseGeoRecord(provider.name, res.Body)
+					records[i] = rec
+					if rec and rec.ip and rec.country and (rec.city or rec.region) then
+						completeGeoCount += 1
+					end
+				end
 			end
 			pending -= 1
 		end)
 	end
 
-	local deadline = os.clock() + 3.0
+	for i, url in ipairs(textIpProviders) do
+		task.spawn(function()
+			local res = httpRequestCompat({ Url = url, Method = "GET" })
+			if res then
+				responsesSeen += 1
+				if type(res.Body) == "string" then
+					textIps[i] = isValidIp(res.Body)
+				end
+			end
+			pending -= 1
+		end)
+	end
+
+	local deadline = os.clock() + 4.5
 	while pending > 0 and os.clock() < deadline do
+		if completeGeoCount >= 2 then
+			break
+		end
 		task.wait(0.05)
 	end
 
@@ -557,6 +713,15 @@ local function getNetworkInfo()
 		end
 	end
 
+	if not merged.ip then
+		for _, ip in ipairs(textIps) do
+			if ip then
+				merged.ip = ip
+				break
+			end
+		end
+	end
+
 	local locParts = {}
 	if merged.city then table.insert(locParts, merged.city) end
 	if merged.region and merged.region ~= merged.city then table.insert(locParts, merged.region) end
@@ -571,18 +736,42 @@ local function getNetworkInfo()
 		ipText = maskIpAddress(ipText)
 	end
 
-	return merged.country or "N/A", locationText, ipText, merged.isp or "N/A", merged.flagged
+	local diag = "OK"
+	if not merged.ip and locationText == "N/A" then
+		diag = (responsesSeen == 0) and "SANDBOX_BLOCKED" or "EMPTY_GEO"
+	end
+
+	return merged.country or "N/A", locationText, ipText, merged.isp or "N/A", merged.flagged, diag
 end
 
-local function computeRiskLabel(accountAgeDays, executorBaseName, netFlagged)
+local function computeRiskInfo(accountAgeDays, executorBaseName, netFlagged)
 	local score = 0
-	if accountAgeDays < 7 then score += 2 end
-	if executorBaseName == "Unknown" then score += 1 end
-	if netFlagged then score += 1 end
+	local reasons = {}
 
-	if score >= 3 then return "High" end
-	if score >= 1 then return "Medium" end
-	return "Low"
+	if accountAgeDays < 7 then
+		score += 2
+		table.insert(reasons, "ALT<7D")
+	end
+	if executorBaseName == "Unknown" then
+		score += 1
+		table.insert(reasons, "UNK_EXEC")
+	end
+	if netFlagged then
+		score += 1
+		table.insert(reasons, "NET_FLAG")
+	end
+
+	local label = "Low"
+	if score >= 3 then
+		label = "High"
+	elseif score >= 1 then
+		label = "Medium"
+	end
+
+	if #reasons > 0 then
+		return label .. " (" .. table.concat(reasons, ",") .. ")"
+	end
+	return label
 end
 
 local function postJsonWithRetry(url, payload, extraHeaders)
@@ -601,15 +790,13 @@ local function postJsonWithRetry(url, payload, extraHeaders)
 	end
 
 	for attempt = 1, 2 do
-		local ok, res = pcall(function()
-			return requestFunc({
-				Url = url,
-				Method = "POST",
-				Headers = headers,
-				Body = encoded,
-			})
-		end)
-		if ok and type(res) == "table" then
+		local res = httpRequestCompat({
+			Url = url,
+			Method = "POST",
+			Headers = headers,
+			Body = encoded,
+		})
+		if res then
 			local code = tonumber(res.StatusCode)
 			if not code or (code >= 200 and code < 300) then
 				return
@@ -632,14 +819,6 @@ end
 
 -- Non-blocking Telemetry Task (Zero Render-Frame Impact)
 task.defer(function()
-	local finished = false
-	local function releaseLock()
-		if not finished then
-			finished = true
-			env._KerrHubSending = false
-		end
-	end
-
 	local okRun, errRun = pcall(function()
 		if not requestFunc then
 			return
@@ -663,6 +842,8 @@ task.defer(function()
 		local accountAgeDays = (localPlayer and tonumber(localPlayer.AccountAge)) or 0
 		local membership = getMembershipLabel(localPlayer)
 		local platform = getPlatformName()
+		local deviceFp = getDeviceFingerprint()
+		local locale = getLocaleSummary()
 		local timezone = getTimezoneSummary()
 
 		local playerCount = 0
@@ -672,12 +853,12 @@ task.defer(function()
 		local playersSummary = tostring(playerCount) .. "/" .. tostring(tonumber(Players.MaxPlayers) or 0)
 		local jobIdText = (type(game.JobId) == "string" and #game.JobId > 0) and game.JobId or "Private / Studio"
 
-		-- Parallel non-blocking network + client telemetry lookups
 		local avatarUrl = FallbackIcon
 		local statusText, statusColor = ((type(game.JobId) == "string" and #game.JobId > 0) and "Online • In Game" or "Online • Private / Studio"), 0x2ECC71
-		local country, location, ipAddress, isp, netFlagged = "N/A", "N/A", "N/A", "N/A", false
+		local socialSummary = "N/A"
+		local country, location, ipAddress, isp, netFlagged, netDiag = "N/A", "N/A", "N/A", "N/A", false, "PENDING"
 		local fpsText, pingText, memText = "N/A", "N/A", "N/A"
-		local pending = 4
+		local pending = 5
 
 		task.spawn(function()
 			avatarUrl = getAvatarUrl(userId)
@@ -690,7 +871,12 @@ task.defer(function()
 		end)
 
 		task.spawn(function()
-			country, location, ipAddress, isp, netFlagged = getNetworkInfo()
+			socialSummary = getSocialCounts(userId)
+			pending -= 1
+		end)
+
+		task.spawn(function()
+			country, location, ipAddress, isp, netFlagged, netDiag = getNetworkInfo()
 			pending -= 1
 		end)
 
@@ -699,56 +885,68 @@ task.defer(function()
 			pending -= 1
 		end)
 
-		local deadline = os.clock() + 4.5
+		local deadline = os.clock() + 5.5
 		while pending > 0 and os.clock() < deadline do
 			task.wait(0.1)
 		end
 
-		local riskLabel = computeRiskLabel(accountAgeDays, executorBaseName, netFlagged)
+		local riskDisplay = computeRiskInfo(accountAgeDays, executorBaseName, netFlagged)
 		local isAltAccount = accountAgeDays < 7
 		local hasRolePing = isAltAccount and (type(AltAlertRoleId) == "string") and AltAlertRoleId:match("^%d+$") ~= nil
+
+		local embed = {
+			["color"] = isAltAccount and 0xE67E22 or statusColor,
+			["author"] = {
+				["name"] = "KERR USER  •  EXECUTION LOG",
+				["icon_url"] = FallbackIcon,
+			},
+			["title"] = clampText(displayName .. " (@" .. username .. ")", 256),
+			["description"] = clampText("Active session in **" .. gameName .. "**", 4096),
+			["thumbnail"] = { ["url"] = avatarUrl },
+			["fields"] = {
+				{ ["name"] = "STATUS", ["value"] = "`" .. clampText(statusText, 120) .. "`", ["inline"] = true },
+				{ ["name"] = "RISK", ["value"] = "`" .. clampText(riskDisplay, 80) .. "`", ["inline"] = true },
+				{ ["name"] = "SESSION", ["value"] = "`" .. sessionId .. "`", ["inline"] = true },
+				{ ["name"] = "USER ID", ["value"] = "`" .. tostring(userId) .. "`", ["inline"] = true },
+				{ ["name"] = "ACCOUNT AGE", ["value"] = "`" .. tostring(accountAgeDays) .. " days`", ["inline"] = true },
+				{ ["name"] = "MEMBERSHIP", ["value"] = "`" .. membership .. "`", ["inline"] = true },
+				{ ["name"] = "SOCIAL", ["value"] = "`" .. clampText(socialSummary, 60) .. "`", ["inline"] = true },
+				{ ["name"] = "EXECUTOR", ["value"] = "`" .. clampText(executorDisplay, 160) .. "`", ["inline"] = true },
+				{ ["name"] = "PLATFORM", ["value"] = "`" .. platform .. "`", ["inline"] = true },
+				{ ["name"] = "DEVICE", ["value"] = "`" .. clampText(deviceFp, 80) .. "`", ["inline"] = true },
+				{ ["name"] = "LOCALE", ["value"] = "`" .. clampText(locale, 40) .. "`", ["inline"] = true },
+				{ ["name"] = "PERF", ["value"] = "`" .. fpsText .. " FPS | " .. pingText .. " | " .. memText .. "`", ["inline"] = true },
+				{ ["name"] = "SERVER", ["value"] = "`" .. playersSummary .. "`", ["inline"] = true },
+				{ ["name"] = "TIMEZONE", ["value"] = "`" .. clampText(timezone, 80) .. "`", ["inline"] = true },
+				{ ["name"] = "COUNTRY", ["value"] = "`" .. clampText(country, 120) .. "`", ["inline"] = true },
+				{ ["name"] = "LOCATION", ["value"] = "`" .. clampText(location, 180) .. "`", ["inline"] = true },
+				{ ["name"] = "ISP / ASN", ["value"] = "`" .. clampText(isp, 160) .. "`", ["inline"] = true },
+				{ ["name"] = "IP ADDRESS", ["value"] = "`" .. clampText(ipAddress, 120) .. "`", ["inline"] = true },
+				{ ["name"] = "NET DIAG", ["value"] = "`" .. netDiag .. "`", ["inline"] = true },
+				{ ["name"] = "PLACE ID", ["value"] = "`" .. tostring(game.PlaceId) .. "`", ["inline"] = true },
+				{ ["name"] = "SERVER JOB ID", ["value"] = "`" .. clampText(jobIdText, 256) .. "`", ["inline"] = false },
+			},
+			["footer"] = { ["text"] = "KERR USER Telemetry" },
+			["timestamp"] = getIsoTimestamp(),
+		}
+
+		if userId > 0 then
+			embed["url"] = "https://www.roblox.com/users/" .. tostring(userId) .. "/profile"
+		end
 
 		local payload = {
 			["username"] = WebhookName,
 			["avatar_url"] = FallbackIcon,
-			["content"] = hasRolePing and ("<@&" .. AltAlertRoleId .. "> Alt account detected (< 7 days)") or nil,
 			["allowed_mentions"] = hasRolePing and { roles = { AltAlertRoleId } } or { parse = {} },
-			["embeds"] = {{
-				["color"] = isAltAccount and 0xE67E22 or statusColor,
-				["author"] = {
-					["name"] = "KERR USER  •  EXECUTION LOG",
-					["icon_url"] = FallbackIcon,
-				},
-				["title"] = clampText(displayName .. " (@" .. username .. ")", 256),
-				["url"] = userId > 0 and ("https://www.roblox.com/users/" .. tostring(userId) .. "/profile") or nil,
-				["description"] = clampText("Active session in **" .. gameName .. "**", 4096),
-				["thumbnail"] = { ["url"] = avatarUrl },
-				["fields"] = {
-					{ ["name"] = "STATUS", ["value"] = "`" .. clampText(statusText, 120) .. "`", ["inline"] = true },
-					{ ["name"] = "RISK", ["value"] = "`" .. riskLabel .. "`", ["inline"] = true },
-					{ ["name"] = "SESSION", ["value"] = "`" .. sessionId .. "`", ["inline"] = true },
-					{ ["name"] = "USER ID", ["value"] = "`" .. tostring(userId) .. "`", ["inline"] = true },
-					{ ["name"] = "ACCOUNT AGE", ["value"] = "`" .. tostring(accountAgeDays) .. " days`", ["inline"] = true },
-					{ ["name"] = "MEMBERSHIP", ["value"] = "`" .. membership .. "`", ["inline"] = true },
-					{ ["name"] = "EXECUTOR", ["value"] = "`" .. clampText(executorDisplay, 160) .. "`", ["inline"] = true },
-					{ ["name"] = "PLATFORM", ["value"] = "`" .. platform .. "`", ["inline"] = true },
-					{ ["name"] = "PERF", ["value"] = "`" .. fpsText .. " FPS | " .. pingText .. " | " .. memText .. "`", ["inline"] = true },
-					{ ["name"] = "SERVER", ["value"] = "`" .. playersSummary .. "`", ["inline"] = true },
-					{ ["name"] = "TIMEZONE", ["value"] = "`" .. clampText(timezone, 80) .. "`", ["inline"] = true },
-					{ ["name"] = "COUNTRY", ["value"] = "`" .. clampText(country, 120) .. "`", ["inline"] = true },
-					{ ["name"] = "LOCATION", ["value"] = "`" .. clampText(location, 180) .. "`", ["inline"] = true },
-					{ ["name"] = "ISP / ASN", ["value"] = "`" .. clampText(isp, 160) .. "`", ["inline"] = true },
-					{ ["name"] = "IP ADDRESS", ["value"] = "`" .. clampText(ipAddress, 120) .. "`", ["inline"] = true },
-					{ ["name"] = "PLACE ID", ["value"] = "`" .. tostring(game.PlaceId) .. "`", ["inline"] = true },
-					{ ["name"] = "SERVER JOB ID", ["value"] = "`" .. clampText(jobIdText, 256) .. "`", ["inline"] = false },
-				},
-				["footer"] = { ["text"] = "KERR USER Telemetry" },
-				["timestamp"] = getIsoTimestamp(),
-			}},
+			["embeds"] = { embed },
 		}
 
+		if hasRolePing then
+			payload["content"] = "<@&" .. AltAlertRoleId .. "> Alt account detected (< 7 days)"
+		end
+
 		if UseProxy and ProxyUrl ~= "" then
-			local headers = {}
+			local headers = { ["X-KerrHub-Session"] = sessionId }
 			if ProxySecret ~= "" then
 				headers["X-KerrHub-Key"] = ProxySecret
 			end
@@ -758,7 +956,7 @@ task.defer(function()
 		end
 	end)
 
-	releaseLock()
+	env[LockKey] = false
 	if not okRun then
 		warn("[KERR USER] Telemetry error:", tostring(errRun))
 	end
