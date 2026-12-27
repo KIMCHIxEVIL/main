@@ -1,5 +1,13 @@
--- KerrHub Telemetry + Dual-Loader + Live Player Detection (Non-blocking, zero-stutter)
-local env = (type(getgenv) == "function" and getgenv()) or _G
+-- KerrHub Telemetry + Dual-Loader Wrapper (All-Executor Safe, Non-Blocking)
+local function getEnv()
+	local g = (type(getgenv) == "function" and pcall(getgenv)) and getgenv() or nil
+	if type(g) == "table" then
+		return g
+	end
+	return _G
+end
+
+local env = getEnv()
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -10,19 +18,13 @@ local UserInputService = game:GetService("UserInputService")
 local WebhookURL = "https://discord.com/api/webhooks/1586572023746797760/8GpjDiGqgvXkdme0uk7QEwIWjhT70Y4RdxVefKF20aq2VnUKKag6uMMn-YMTLgkqO5CH"
 local ErrorWebhookURL = "" -- Optional separate webhook for loader failures
 local UseProxy = false
-local ProxyUrl = "" -- e.g. "https://kerrhub-proxy.example.workers.dev/log"
-local ProxySecret = "" -- Sent as X-KerrHub-Key when UseProxy = true
+local ProxyUrl = ""
+local ProxySecret = ""
 
 local FallbackIcon = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png"
 local MaskIp = true
 local AltAlertRoleId = "" -- Optional Discord Role ID when AccountAge < 7
-local LogCooldownSeconds = 300 -- 5 min cooldown for main execution log
-
--- Live Player Detection Config
-local LivePlayerDetect = true
-local IncludeLocalPlayerInLiveDetect = false
-local DetectCooldownSeconds = 5 -- Minimum gap between live join alerts
-local MaxLiveAlertsPerSession = 25
+local LogCooldownSeconds = 300
 
 local Loaders = {
 	{
@@ -35,11 +37,132 @@ local Loaders = {
 	},
 }
 
-local requestFunc = (syn and syn.request)
-	or (http and http.request)
-	or http_request
-	or (fluxus and fluxus.request)
-	or request
+-- Universal loadstring resolver
+local function getLoadstring()
+	if type(loadstring) == "function" then
+		return loadstring
+	end
+	if type(env.loadstring) == "function" then
+		return env.loadstring
+	end
+	return nil
+end
+
+-- Universal HTTP request resolver across executors
+local function getRequestFunc()
+	local candidates = {
+		env.request,
+		env.http_request,
+		env.requestfunc,
+		type(request) == "function" and request or nil,
+		type(http_request) == "function" and http_request or nil,
+		type(syn) == "table" and syn.request or nil,
+		type(env.syn) == "table" and env.syn.request or nil,
+		type(http) == "table" and http.request or nil,
+		type(env.http) == "table" and env.http.request or nil,
+		type(fluxus) == "table" and fluxus.request or nil,
+		type(env.fluxus) == "table" and env.fluxus.request or nil,
+		type(krnl) == "table" and krnl.request or nil,
+	}
+
+	for _, fn in ipairs(candidates) do
+		if type(fn) == "function" then
+			return fn
+		end
+	end
+	return nil
+end
+
+local requestFunc = getRequestFunc()
+local loadFn = getLoadstring()
+
+-- Universal Executor Name Detection
+local function getExecutorName()
+	local detectors = {
+		identifyexecutor,
+		env.identifyexecutor,
+		getexecutorname,
+		env.getexecutorname,
+		env.get_executor_name,
+	}
+
+	for _, fn in ipairs(detectors) do
+		if type(fn) == "function" then
+			local ok, name, version = pcall(fn)
+			if ok and type(name) == "string" and name ~= "" then
+				name = name:gsub("^%s+", ""):gsub("%s+$", "")
+				if type(version) == "string" and version ~= "" then
+					return name .. " (" .. version .. ")"
+				end
+				return name
+			end
+		end
+	end
+
+	-- Known executor globals fallback
+	local globals = {
+		{ "KRNL_LOADED", "Krnl" },
+		{ "SONA_LOADED", "Sona" },
+		{ "WAVE_LOADED", "Wave" },
+		{ "AWP_LOADED", "AWP" },
+		{ "XENO_LOADED", "Xeno" },
+		{ "SOLARA_LOADED", "Solara" },
+		{ "DELTA_LOADED", "Delta" },
+		{ "CODEX_LOADED", "Codex" },
+		{ "ARCEUS_LOADED", "Arceus X" },
+		{ "VEGAX_LOADED", "Vega X" },
+		{ "RONIX_LOADED", "Ronix" },
+		{ "VELOCITY_LOADED", "Velocity" },
+	}
+
+	for _, pair in ipairs(globals) do
+		if env[pair[1]] ~= nil or _G[pair[1]] ~= nil then
+			return pair[2]
+		end
+	end
+
+	if type(syn) == "table" or type(env.syn) == "table" then
+		return "Synapse / Seliware-compat"
+	end
+	if type(fluxus) == "table" or type(env.fluxus) == "table" then
+		return "Fluxus"
+	end
+
+	return "Unknown"
+end
+
+-- Reliable LocalPlayer Resolver
+local function waitForLocalPlayer(maxWaitSeconds)
+	local lp = Players.LocalPlayer
+	if lp then
+		return lp
+	end
+
+	local deadline = os.clock() + (maxWaitSeconds or 15)
+	while not lp and os.clock() < deadline do
+		lp = Players.LocalPlayer
+		if lp then
+			break
+		end
+		local ok = pcall(function()
+			Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+		end)
+		lp = Players.LocalPlayer
+		if not lp and not ok then
+			task.wait(0.25)
+		end
+	end
+
+	-- Last-resort fallback via player list if LocalPlayer is still nil
+	if not lp then
+		local list = Players:GetPlayers()
+		if #list == 1 then
+			lp = list[1]
+		end
+	end
+
+	return lp
+end
 
 local function safeHttpGet(url)
 	if type(game.HttpGet) == "function" then
@@ -50,15 +173,56 @@ local function safeHttpGet(url)
 			return body
 		end
 	end
+
+	if type(env.HttpGet) == "function" then
+		local ok, body = pcall(function()
+			return env.HttpGet(url)
+		end)
+		if ok and type(body) == "string" and #body > 0 then
+			return body
+		end
+	end
+
 	if requestFunc then
 		local ok, res = pcall(function()
 			return requestFunc({ Url = url, Method = "GET" })
 		end)
-		if ok and res and (res.StatusCode == 200 or res.StatusCode == nil) and type(res.Body) == "string" and #res.Body > 0 then
-			return res.Body
+		if ok and type(res) == "table" then
+			local code = res.StatusCode or res.Status
+			if (code == nil or code == 200) and type(res.Body) == "string" and #res.Body > 0 then
+				return res.Body
+			end
 		end
 	end
+
 	return nil
+end
+
+local function safeJsonEncode(tbl)
+	local ok, encoded = pcall(function()
+		return HttpService:JSONEncode(tbl)
+	end)
+	return ok and encoded or nil
+end
+
+local function safeJsonDecode(str)
+	if type(str) ~= "string" or str == "" then
+		return nil
+	end
+	local ok, decoded = pcall(function()
+		return HttpService:JSONDecode(str)
+	end)
+	return ok and decoded or nil
+end
+
+local function getIsoTimestamp()
+	local ok, iso = pcall(function()
+		return DateTime.now():ToIsoDate()
+	end)
+	if ok and type(iso) == "string" and iso ~= "" then
+		return iso
+	end
+	return os.date("!%Y-%m-%dT%H:%M:%SZ")
 end
 
 local function maskIpAddress(ip)
@@ -82,7 +246,7 @@ local function maskIpAddress(ip)
 end
 
 local function getAvatarUrl(userId)
-	if not requestFunc then
+	if not requestFunc or not userId or tonumber(userId) == 0 then
 		return FallbackIcon
 	end
 
@@ -94,11 +258,9 @@ local function getAvatarUrl(userId)
 		return requestFunc({ Url = apiUrl, Method = "GET" })
 	end)
 
-	if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
-		local decOk, decoded = pcall(function()
-			return HttpService:JSONDecode(res.Body)
-		end)
-		local img = decOk and decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl
+	if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
+		local decoded = safeJsonDecode(res.Body)
+		local img = decoded and decoded.data and decoded.data[1] and decoded.data[1].imageUrl
 		if type(img) == "string" and #img > 0 then
 			return img
 		end
@@ -112,7 +274,12 @@ local function getReliableStatus(userId)
 	local statusText = hasJobId and "Online • In Game" or "Online • Private / Studio"
 	local embedColor = 0x2ECC71
 
-	if not requestFunc then
+	if not requestFunc or not userId or tonumber(userId) == 0 then
+		return statusText, embedColor
+	end
+
+	local bodyJson = safeJsonEncode({ userIds = { tonumber(userId) } })
+	if not bodyJson then
 		return statusText, embedColor
 	end
 
@@ -124,15 +291,13 @@ local function getReliableStatus(userId)
 				["Content-Type"] = "application/json",
 				["Accept"] = "application/json",
 			},
-			Body = HttpService:JSONEncode({ userIds = { tonumber(userId) } }),
+			Body = bodyJson,
 		})
 	end)
 
-	if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
-		local decOk, decoded = pcall(function()
-			return HttpService:JSONDecode(res.Body)
-		end)
-		local p = decOk and decoded and decoded.userPresences and decoded.userPresences[1]
+	if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
+		local decoded = safeJsonDecode(res.Body)
+		local p = decoded and decoded.userPresences and decoded.userPresences[1]
 		if p and type(p.userPresenceType) == "number" then
 			if p.userPresenceType == 2 then
 				statusText, embedColor = "Online • In Game", 0x2ECC71
@@ -146,9 +311,18 @@ local function getReliableStatus(userId)
 end
 
 local function getPlatformName()
-	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+	local touch = false
+	local keyboard = false
+	local gamepad = false
+	pcall(function()
+		touch = UserInputService.TouchEnabled
+		keyboard = UserInputService.KeyboardEnabled
+		gamepad = UserInputService.GamepadEnabled
+	end)
+
+	if touch and not keyboard then
 		return "Mobile"
-	elseif UserInputService.GamepadEnabled and not UserInputService.KeyboardEnabled then
+	elseif gamepad and not keyboard then
 		return "Console"
 	end
 	return "Desktop"
@@ -157,7 +331,7 @@ end
 local function getMembershipLabel(player)
 	local label = "Standard"
 	pcall(function()
-		if player.MembershipType == Enum.MembershipType.Premium then
+		if player and player.MembershipType == Enum.MembershipType.Premium then
 			label = "Premium"
 		end
 	end)
@@ -192,10 +366,7 @@ local function parseIpApiCo(data)
 	if type(data.city) == "string" and #data.city > 0 then table.insert(parts, data.city) end
 	if type(data.region) == "string" and #data.region > 0 then table.insert(parts, data.region) end
 	local location = (#parts > 0) and table.concat(parts, ", ") or nil
-	local flagged = false
-	if type(data.org) == "string" and data.org:lower():match("vpn|proxy|hosting|cloud|datacenter") then
-		flagged = true
-	end
+	local flagged = type(data.org) == "string" and data.org:lower():match("vpn|proxy|hosting|cloud|datacenter") ~= nil
 	if not ip and not country and not location then return nil end
 	return country, location, ip, flagged
 end
@@ -213,10 +384,7 @@ local function parseIpWhoIs(data)
 	if type(data.city) == "string" and #data.city > 0 then table.insert(parts, data.city) end
 	if type(data.region) == "string" and #data.region > 0 then table.insert(parts, data.region) end
 	local location = (#parts > 0) and table.concat(parts, ", ") or nil
-	local flagged = false
-	if type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting) then
-		flagged = true
-	end
+	local flagged = type(data.security) == "table" and (data.security.vpn or data.security.proxy or data.security.hosting)
 	if not ip and not country and not location then return nil end
 	return country, location, ip, flagged
 end
@@ -261,11 +429,9 @@ local function getNetworkInfo()
 			})
 		end)
 
-		if ok and res and res.StatusCode == 200 and type(res.Body) == "string" then
-			local decOk, data = pcall(function()
-				return HttpService:JSONDecode(res.Body)
-			end)
-			if decOk then
+		if ok and type(res) == "table" and (res.StatusCode == 200 or res.StatusCode == nil) then
+			local data = safeJsonDecode(res.Body)
+			if data then
 				local c, l, ip, f = provider.parser(data)
 				if c or l or ip then
 					country = c or "N/A"
@@ -299,6 +465,10 @@ local function postJson(url, payload, extraHeaders)
 	if not requestFunc or type(url) ~= "string" or url == "" then
 		return
 	end
+	local encoded = safeJsonEncode(payload)
+	if not encoded then
+		return
+	end
 	local headers = { ["Content-Type"] = "application/json" }
 	if type(extraHeaders) == "table" then
 		for k, v in pairs(extraHeaders) do
@@ -310,27 +480,15 @@ local function postJson(url, payload, extraHeaders)
 			Url = url,
 			Method = "POST",
 			Headers = headers,
-			Body = HttpService:JSONEncode(payload),
+			Body = encoded,
 		})
 	end)
 end
 
-local function dispatchDiscordPayload(payload)
-	if UseProxy and ProxyUrl ~= "" then
-		local headers = {}
-		if ProxySecret ~= "" then
-			headers["X-KerrHub-Key"] = ProxySecret
-		end
-		postJson(ProxyUrl, payload, headers)
-	else
-		postJson(WebhookURL, payload)
-	end
-end
-
--- Track loader health concurrently
+-- Concurrent Loader Execution (Zero-BindableEvent dependency)
 local loaderResults = {}
-local remainingLoaders = #Loaders
-local loaderDoneEvent = Instance.new("BindableEvent")
+local finishedLoaders = 0
+local totalLoaders = #Loaders
 
 for i, entry in ipairs(Loaders) do
 	task.defer(function()
@@ -339,7 +497,10 @@ for i, entry in ipairs(Loaders) do
 			if not body then
 				error("empty or failed response")
 			end
-			local fn = loadstring(body)
+			if not loadFn then
+				error("loadstring unavailable")
+			end
+			local fn = loadFn(body)
 			if type(fn) ~= "function" then
 				error("loadstring returned non-function")
 			end
@@ -356,14 +517,11 @@ for i, entry in ipairs(Loaders) do
 			warn("[KerrHub] " .. entry.Name .. " failed:", tostring(err))
 		end
 
-		remainingLoaders -= 1
-		if remainingLoaders <= 0 then
-			loaderDoneEvent:Fire()
-		end
+		finishedLoaders += 1
 	end)
 end
 
--- Cooldown check for telemetry dispatch
+-- Cooldown check
 local nowClock = os.clock()
 local lastLogClock = tonumber(env._KerrHubLastLog) or -math.huge
 local canSendTelemetry = (nowClock - lastLogClock) >= LogCooldownSeconds
@@ -371,30 +529,23 @@ if canSendTelemetry then
 	env._KerrHubLastLog = nowClock
 end
 
--- Non-blocking telemetry task
+-- Non-blocking Telemetry Task
 task.defer(function()
 	if not canSendTelemetry or not requestFunc then
 		return
 	end
 
-	local localPlayer = Players.LocalPlayer
-	if not localPlayer then
-		Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
-		localPlayer = Players.LocalPlayer
-	end
-	if not localPlayer then
-		return
+	local localPlayer = waitForLocalPlayer(15)
+
+	-- Wait up to 6s for loader health without blocking UI startup
+	local waitDeadline = os.clock() + 6
+	while finishedLoaders < totalLoaders and os.clock() < waitDeadline do
+		task.wait(0.2)
 	end
 
-	if remainingLoaders > 0 then
-		local timeoutThread = task.delay(6, function()
-			if remainingLoaders > 0 then
-				loaderDoneEvent:Fire()
-			end
-		end)
-		loaderDoneEvent.Event:Wait()
-		pcall(task.cancel, timeoutThread)
-	end
+	local userId = (localPlayer and tonumber(localPlayer.UserId)) or 0
+	local username = (localPlayer and type(localPlayer.Name) == "string" and localPlayer.Name ~= "" and localPlayer.Name) or "UnknownUser"
+	local displayName = (localPlayer and type(localPlayer.DisplayName) == "string" and localPlayer.DisplayName ~= "" and localPlayer.DisplayName) or username
 
 	local gameName = "Unknown Experience"
 	local infoOk, gameInfo = pcall(function()
@@ -404,23 +555,20 @@ task.defer(function()
 		gameName = tostring(gameInfo.Name)
 	end
 
-	local executorName = "Unknown"
-	pcall(function()
-		local fn = (type(identifyexecutor) == "function" and identifyexecutor)
-			or (type(getexecutorname) == "function" and getexecutorname)
-		if fn then
-			local name = fn()
-			if name then executorName = tostring(name) end
-		end
-	end)
-
-	local avatarUrl = getAvatarUrl(localPlayer.UserId)
-	local statusText, statusColor = getReliableStatus(localPlayer.UserId)
-	local accountAgeDays = tonumber(localPlayer.AccountAge) or 0
+	local executorName = getExecutorName()
+	local avatarUrl = getAvatarUrl(userId)
+	local statusText, statusColor = getReliableStatus(userId)
+	local accountAgeDays = (localPlayer and tonumber(localPlayer.AccountAge)) or 0
 	local membership = getMembershipLabel(localPlayer)
 	local platform = getPlatformName()
 	local timezone = getTimezoneSummary()
-	local playersSummary = tostring(#Players:GetPlayers()) .. "/" .. tostring(tonumber(Players.MaxPlayers) or 0)
+
+	local playerCount = 0
+	pcall(function()
+		playerCount = #Players:GetPlayers()
+	end)
+	local playersSummary = tostring(playerCount) .. "/" .. tostring(tonumber(Players.MaxPlayers) or 0)
+
 	local country, location, ipAddress, netFlagged = getNetworkInfo()
 	local riskLabel = computeRiskLabel(accountAgeDays, executorName, netFlagged)
 	local jobIdText = (type(game.JobId) == "string" and #game.JobId > 0) and game.JobId or "Private / Studio"
@@ -454,14 +602,14 @@ task.defer(function()
 				["name"] = "KERRHUB  •  EXECUTION LOG",
 				["icon_url"] = FallbackIcon,
 			},
-			["title"] = tostring(localPlayer.DisplayName) .. " (@" .. tostring(localPlayer.Name) .. ")",
-			["url"] = "https://www.roblox.com/users/" .. tostring(localPlayer.UserId) .. "/profile",
+			["title"] = displayName .. " (@" .. username .. ")",
+			["url"] = userId > 0 and ("https://www.roblox.com/users/" .. tostring(userId) .. "/profile") or nil,
 			["description"] = "Active session in **" .. gameName .. "**",
 			["thumbnail"] = { ["url"] = avatarUrl },
 			["fields"] = {
 				{ ["name"] = "STATUS", ["value"] = "`" .. statusText .. "`", ["inline"] = true },
 				{ ["name"] = "RISK", ["value"] = "`" .. riskLabel .. "`", ["inline"] = true },
-				{ ["name"] = "USER ID", ["value"] = "`" .. tostring(localPlayer.UserId) .. "`", ["inline"] = true },
+				{ ["name"] = "USER ID", ["value"] = "`" .. tostring(userId) .. "`", ["inline"] = true },
 				{ ["name"] = "ACCOUNT AGE", ["value"] = "`" .. tostring(accountAgeDays) .. " days`", ["inline"] = true },
 				{ ["name"] = "MEMBERSHIP", ["value"] = "`" .. membership .. "`", ["inline"] = true },
 				{ ["name"] = "EXECUTOR", ["value"] = "`" .. executorName .. "`", ["inline"] = true },
@@ -476,108 +624,26 @@ task.defer(function()
 				{ ["name"] = "SERVER JOB ID", ["value"] = "`" .. jobIdText .. "`", ["inline"] = false },
 			},
 			["footer"] = { ["text"] = "KerrHub Telemetry" },
-			["timestamp"] = DateTime.now():ToIsoDate(),
+			["timestamp"] = getIsoTimestamp(),
 		}},
 	}
 
-	dispatchDiscordPayload(payload)
+	if UseProxy and ProxyUrl ~= "" then
+		local headers = {}
+		if ProxySecret ~= "" then
+			headers["X-KerrHub-Key"] = ProxySecret
+		end
+		postJson(ProxyUrl, payload, headers)
+	else
+		postJson(WebhookURL, payload)
+	end
 
 	if #failedDetails > 0 and ErrorWebhookURL ~= "" then
 		postJson(ErrorWebhookURL, {
 			["username"] = "KerrHub Errors",
-			["content"] = "**Loader Failures** for `" .. tostring(localPlayer.Name) .. "` (`" .. tostring(game.PlaceId) .. "`):\n```text\n"
+			["content"] = "**Loader Failures** for `" .. username .. "` (`" .. tostring(game.PlaceId) .. "`):\n```text\n"
 				.. table.concat(failedDetails, "\n")
 				.. "\n```",
 		})
 	end
 end)
-
--- Live player detection watcher (non-blocking)
-if LivePlayerDetect and requestFunc and not env._KerrHubLiveWatcherAttached then
-	env._KerrHubLiveWatcherAttached = true
-
-	local seenPlayers = {}
-	local lastLiveAlertClock = -math.huge
-	local liveAlertCount = 0
-
-	local function seedExistingPlayers()
-		for _, p in ipairs(Players:GetPlayers()) do
-			seenPlayers[p.UserId] = true
-		end
-	end
-
-	local function sendLivePlayerAlert(player)
-		if not player or not player.Parent then
-			return
-		end
-		if liveAlertCount >= MaxLiveAlertsPerSession then
-			return
-		end
-		local localPlayer = Players.LocalPlayer
-		if not IncludeLocalPlayerInLiveDetect and localPlayer and player == localPlayer then
-			return
-		end
-
-		local uid = player.UserId
-		if seenPlayers[uid] then
-			return
-		end
-		seenPlayers[uid] = true
-
-		local elapsed = os.clock() - lastLiveAlertClock
-		if elapsed < DetectCooldownSeconds then
-			task.wait(DetectCooldownSeconds - elapsed)
-		end
-		lastLiveAlertClock = os.clock()
-		liveAlertCount += 1
-
-		local ageDays = tonumber(player.AccountAge) or 0
-		local membership = getMembershipLabel(player)
-		local avatarUrl = getAvatarUrl(uid)
-		local isAlt = ageDays < 7
-		local hasRolePing = isAlt and (type(AltAlertRoleId) == "string") and AltAlertRoleId:match("^%d+$") ~= nil
-
-		local alertPayload = {
-			["username"] = "KerrHub Live Detect",
-			["avatar_url"] = FallbackIcon,
-			["content"] = hasRolePing and ("<@&" .. AltAlertRoleId .. "> New alt player detected (< 7 days)") or nil,
-			["allowed_mentions"] = hasRolePing and { roles = { AltAlertRoleId } } or { parse = {} },
-			["embeds"] = {{
-				["color"] = isAlt and 0xE67E22 or 0x3498DB,
-				["author"] = {
-					["name"] = "KERRHUB  •  LIVE PLAYER DETECT",
-					["icon_url"] = FallbackIcon,
-				},
-				["title"] = tostring(player.DisplayName) .. " (@" .. tostring(player.Name) .. ")",
-				["url"] = "https://www.roblox.com/users/" .. tostring(uid) .. "/profile",
-				["description"] = "Player detected in Place `" .. tostring(game.PlaceId) .. "`",
-				["thumbnail"] = { ["url"] = avatarUrl },
-				["fields"] = {
-					{ ["name"] = "USER ID", ["value"] = "`" .. tostring(uid) .. "`", ["inline"] = true },
-					{ ["name"] = "ACCOUNT AGE", ["value"] = "`" .. tostring(ageDays) .. " days`", ["inline"] = true },
-					{ ["name"] = "MEMBERSHIP", ["value"] = "`" .. membership .. "`", ["inline"] = true },
-					{ ["name"] = "SERVER", ["value"] = "`" .. tostring(#Players:GetPlayers()) .. "/" .. tostring(tonumber(Players.MaxPlayers) or 0) .. "`", ["inline"] = true },
-				},
-				["footer"] = { ["text"] = "KerrHub Live Watcher" },
-				["timestamp"] = DateTime.now():ToIsoDate(),
-			}},
-		}
-
-		dispatchDiscordPayload(alertPayload)
-	end
-
-	task.defer(function()
-		seedExistingPlayers()
-		task.wait(1.5)
-		seedExistingPlayers()
-
-		-- Catch any player who wasn't in the initial snapshot (e.g., delayed LocalPlayer)
-		if IncludeLocalPlayerInLiveDetect and Players.LocalPlayer and not seenPlayers[Players.LocalPlayer.UserId] then
-			task.spawn(sendLivePlayerAlert, Players.LocalPlayer)
-		end
-	end)
-
-	Players.PlayerAdded:Connect(function(player)
-		task.defer(sendLivePlayerAlert, player)
-	end)
-end
