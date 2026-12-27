@@ -29,11 +29,11 @@ local LogCooldownSeconds = 300
 local Loaders = {
 	{
 		Name = "Loader 1 (KerrHub)",
-		Url = "https://raw.githubusercontent.com/KerrHub/main.lua/refs/heads/main/Loader.lua",
+		Url = "working",
 	},
 	{
 		Name = "Loader 2 (LuaProtect)",
-		Url = "https://cdn.luaprotect.dev/u/26a2f6/WSOVyqf6RDtU4TvO",
+		Url = "working ",
 	},
 }
 
