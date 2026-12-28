@@ -1,4 +1,4 @@
--- KERR USER Telemetry Logger (All Features, Pure Lua-Side Fallback, Zero-Lag)
+-- KERR USER Telemetry Logger (Exec Counter + Device/Locale Telemetry, Pure Lua Fallback, Zero-Lag)
 local function getEnv()
 	local ok, g = pcall(function()
 		return type(getgenv) == "function" and getgenv() or nil
@@ -18,17 +18,18 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local Stats = game:GetService("Stats")
 local LocalizationService = game:GetService("LocalizationService")
+local Workspace = game:GetService("Workspace")
 
 -- Config
 local WebhookName = "KERR USER"
 local WebhookURL = "https://discord.com/api/webhooks/1586572023746797760/8GpjDiGqgvXkdme0uk7QEwIWjhT70Y4RdxVefKF20aq2VnUKKag6uMMn-YMTLgkqO5CH"
 
 local FallbackIcon = "https://raw.githubusercontent.com/KerrHub/Kerrhub.png"
-local MaskIp = false -- Set true for privacy-safe masked IP on global logs
-local AltAlertRoleId = "" -- Optional Discord Role ID when AccountAge < 7
+local MaskIp = false
+local AltAlertRoleId = ""
 local LogCooldownSeconds = 300
+local StatsFileName = "KerrHub_KERR_USER_stats.json"
 
--- Prevent burst duplicates and overlapping dispatches
 if env._KerrHubSending then
 	return
 end
@@ -42,10 +43,13 @@ env._KerrHubLastLog = nowClock
 env._KerrHubSending = true
 
 local function getRequestFunc()
+	local fenv = (type(getfenv) == "function" and getfenv(0)) or _G
 	local candidates = {
 		env.request,
 		env.http_request,
 		env.requestfunc,
+		fenv.request,
+		fenv.http_request,
 		type(request) == "function" and request or nil,
 		type(http_request) == "function" and http_request or nil,
 		type(syn) == "table" and syn.request or nil,
@@ -98,6 +102,256 @@ local function safeJsonDecode(str)
 	return ok and decoded or nil
 end
 
+local function getIsoTimestamp()
+	local ok, iso = pcall(function()
+		return DateTime.now():ToIsoDate()
+	end)
+	if ok and type(iso) == "string" and iso ~= "" then
+		return iso
+	end
+	return os.date("!%Y-%m-%dT%H:%M:%SZ")
+end
+
+local function generateSessionId()
+	local ok, guid = pcall(function()
+		return HttpService:GenerateGUID(false)
+	end)
+	if ok and type(guid) == "string" and #guid >= 8 then
+		return guid:sub(1, 8):upper()
+	end
+	return string.format("%08X", math.floor((os.clock() * 1e6) % 0xFFFFFFFF))
+end
+
+local function getFileApi()
+	local fenv = (type(getfenv) == "function" and getfenv(0)) or _G
+	local isfileFn = (type(isfile) == "function" and isfile) or (type(env.isfile) == "function" and env.isfile) or (type(fenv.isfile) == "function" and fenv.isfile)
+	local readfileFn = (type(readfile) == "function" and readfile) or (type(env.readfile) == "function" and env.readfile) or (type(fenv.readfile) == "function" and fenv.readfile)
+	local writefileFn = (type(writefile) == "function" and writefile) or (type(env.writefile) == "function" and env.writefile) or (type(fenv.writefile) == "function" and fenv.writefile)
+	if isfileFn and readfileFn and writefileFn then
+		return isfileFn, readfileFn, writefileFn
+	end
+	return nil, nil, nil
+end
+
+local function updateExecStats(userId)
+	local key = tostring(userId or 0)
+	env._KerrHubExecCounts = type(env._KerrHubExecCounts) == "table" and env._KerrHubExecCounts or {}
+	env._KerrHubFirstSeen = type(env._KerrHubFirstSeen) == "table" and env._KerrHubFirstSeen or {}
+
+	local nowUtc = os.date("!%Y-%m-%d %H:%M UTC")
+	local count = tonumber(env._KerrHubExecCounts[key]) or 0
+	local firstSeen = nonEmptyStr(env._KerrHubFirstSeen[key])
+
+	local isfileFn, readfileFn, writefileFn = getFileApi()
+	local store = nil
+
+	if isfileFn and readfileFn and writefileFn then
+		local okExists, exists = pcall(isfileFn, StatsFileName)
+		if okExists and exists then
+			local okRead, raw = pcall(readfileFn, StatsFileName)
+			if okRead and type(raw) == "string" then
+				local decoded = safeJsonDecode(raw)
+				if type(decoded) == "table" then
+					store = decoded
+				end
+			end
+		end
+		if type(store) ~= "table" then
+			store = {}
+		end
+		local entry = type(store[key]) == "table" and store[key] or {}
+		local diskCount = tonumber(entry.count) or 0
+		count = math.max(count, diskCount) + 1
+		firstSeen = nonEmptyStr(entry.firstSeen) or firstSeen or nowUtc
+		store[key] = { count = count, firstSeen = firstSeen, lastSeen = nowUtc }
+		local encoded = safeJsonEncode(store)
+		if encoded then
+			pcall(writefileFn, StatsFileName, encoded)
+		end
+	else
+		count += 1
+		firstSeen = firstSeen or nowUtc
+	end
+
+	env._KerrHubExecCounts[key] = count
+	env._KerrHubFirstSeen[key] = firstSeen
+	return count, firstSeen
+end
+
+local function getLocaleFallback()
+	local locale = "N/A"
+	pcall(function()
+		local sysLocale = nonEmptyStr(LocalizationService.SystemLocaleId)
+		local rbxLocale = nonEmptyStr(LocalizationService.RobloxLocaleId)
+		locale = sysLocale or rbxLocale or "N/A"
+	end)
+	return locale
+end
+
+local function getDeviceSummary()
+	local vp = "N/A"
+	pcall(function()
+		local cam = Workspace.CurrentCamera
+		if cam and cam.ViewportSize then
+			vp = string.format("%dx%d", math.floor(cam.ViewportSize.X), math.floor(cam.ViewportSize.Y))
+		end
+	end)
+
+	local quality = "Auto"
+	pcall(function()
+		local gs = UserSettings():GetService("UserGameSettings")
+		if gs and gs.SavedQualityLevel then
+			quality = tostring(gs.SavedQualityLevel.Name)
+		end
+	end)
+
+	return vp .. " | Q:" .. quality
+end
+
+local function getExecutorInfo()
+	local name, version = "Unknown", nil
+	local fenv = (type(getfenv) == "function" and getfenv(0)) or _G
+
+	local detectors = {
+		identifyexecutor,
+		env.identifyexecutor,
+		fenv.identifyexecutor,
+		getexecutorname,
+		env.getexecutorname,
+		fenv.getexecutorname,
+		env.get_executor_name,
+		env.getexecutor,
+		fenv.getexecutor,
+		env.get_executor,
+		env.executorname,
+		fenv.executorname,
+	}
+
+	for _, fn in ipairs(detectors) do
+		if type(fn) == "function" then
+			local ok, n, v = pcall(fn)
+			if ok and type(n) == "string" and n:match("%S") then
+				name = n:gsub("^%s+", ""):gsub("%s+$", "")
+				if type(v) == "string" and v:match("%S") then
+					version = v:gsub("^%s+", ""):gsub("%s+$", "")
+				end
+				break
+			end
+		end
+	end
+
+	if name == "Unknown" then
+		local directKeys = {
+			"EXECUTOR_NAME", "executor_name", "ExecutorName", "EXECUTOR",
+			"ISAEVA_VERSION", "MADIUM_VERSION", "REAL_VERSION",
+		}
+		for _, k in ipairs(directKeys) do
+			local val = env[k] or _G[k] or fenv[k]
+			if type(val) == "string" and val:match("%S") then
+				if k:find("ISAEVA") then name, version = "Isaeva", val
+				elseif k:find("MADIUM") then name, version = "Madium", val
+				elseif k:find("REAL") then name, version = "Real", val
+				else name = val end
+				break
+			end
+		end
+	end
+
+	if name == "Unknown" then
+		local knownMap = {
+			{ keys = { "ISAEVA_LOADED", "ISAEVA", "Isaeva", "isaeva" }, label = "Isaeva" },
+			{ keys = { "MADIUM_LOADED", "MADIUM", "Madium", "madium" }, label = "Madium" },
+			{ keys = { "REAL_LOADED", "REAL", "Real", "real_exec", "RealExecutor" }, label = "Real" },
+			{ keys = { "DELTA_LOADED", "Delta", "delta" }, label = "Delta" },
+			{ keys = { "XENO_LOADED", "Xeno", "xeno" }, label = "Xeno" },
+			{ keys = { "SOLARA_LOADED", "Solara", "solara" }, label = "Solara" },
+			{ keys = { "WAVE_LOADED", "Wave", "wave" }, label = "Wave" },
+			{ keys = { "AWP_LOADED", "AWP", "awp" }, label = "AWP" },
+			{ keys = { "SWIFT_LOADED", "Swift", "swift" }, label = "Swift" },
+			{ keys = { "ZORARA_LOADED", "Zorara", "zorara" }, label = "Zorara" },
+			{ keys = { "CRYPTIC_LOADED", "Cryptic", "cryptic" }, label = "Cryptic" },
+			{ keys = { "NIHON_LOADED", "Nihon", "nihon" }, label = "Nihon" },
+			{ keys = { "CODEX_LOADED", "Codex", "codex" }, label = "Codex" },
+			{ keys = { "ARCEUS_LOADED", "Arceus", "ArceusX" }, label = "Arceus X" },
+			{ keys = { "VEGAX_LOADED", "VegaX", "vegax" }, label = "Vega X" },
+			{ keys = { "RONIX_LOADED", "Ronix", "ronix" }, label = "Ronix" },
+			{ keys = { "VELOCITY_LOADED", "Velocity", "velocity" }, label = "Velocity" },
+			{ keys = { "KRNL_LOADED", "krnl", "Krnl" }, label = "Krnl" },
+			{ keys = { "SONA_LOADED", "Sona" }, label = "Sona" },
+			{ keys = { "MACSPLOIT_LOADED", "MacSploit" }, label = "MacSploit" },
+			{ keys = { "HYDROGEN_LOADED", "Hydrogen" }, label = "Hydrogen" },
+			{ keys = { "TRIGON_LOADED", "Trigon" }, label = "Trigon" },
+			{ keys = { "EVON_LOADED", "Evon" }, label = "Evon" },
+			{ keys = { "ELECTRON_LOADED", "Electron" }, label = "Electron" },
+			{ keys = { "VALYSE_LOADED", "Valyse" }, label = "Valyse" },
+			{ keys = { "SELIWARE_LOADED", "Seliware" }, label = "Seliware" },
+		}
+
+		for _, entry in ipairs(knownMap) do
+			for _, key in ipairs(entry.keys) do
+				local v = env[key] or _G[key] or fenv[key]
+				if v ~= nil then
+					name = entry.label
+					if type(v) == "table" and type(v.Version) == "string" then
+						version = v.Version
+					elseif type(v) == "string" and v:match("%d") then
+						version = v
+					end
+					break
+				end
+			end
+			if name ~= "Unknown" then break end
+		end
+	end
+
+	if name == "Unknown" then
+		local scanTargets = { env, _G, fenv }
+		local patterns = {
+			{ pat = "isaeva", label = "Isaeva" },
+			{ pat = "madium", label = "Madium" },
+			{ pat = "realexec", label = "Real" },
+			{ pat = "delta", label = "Delta" },
+			{ pat = "solara", label = "Solara" },
+			{ pat = "xeno", label = "Xeno" },
+			{ pat = "zorara", label = "Zorara" },
+			{ pat = "cryptic", label = "Cryptic" },
+		}
+		for _, tbl in ipairs(scanTargets) do
+			if type(tbl) == "table" then
+				for k, _ in pairs(tbl) do
+					if type(k) == "string" then
+						local lk = k:lower()
+						for _, item in ipairs(patterns) do
+							if lk:find(item.pat, 1, true) then
+								name = item.label
+								break
+							end
+						end
+					end
+					if name ~= "Unknown" then break end
+				end
+			end
+			if name ~= "Unknown" then break end
+		end
+	end
+
+	if name == "Unknown" then
+		if type(syn) == "table" or type(env.syn) == "table" then
+			name = "Synapse-compat"
+		elseif type(fluxus) == "table" or type(env.fluxus) == "table" then
+			name = "Fluxus"
+		end
+	end
+
+	local label = version and (name .. " (" .. version .. ")") or name
+	local caps = {}
+	if requestFunc then table.insert(caps, "HTTP") end
+	if type(setclipboard) == "function" or type(env.setclipboard) == "function" then table.insert(caps, "CB") end
+	if type(Drawing) == "table" or type(env.Drawing) == "table" then table.insert(caps, "DRAW") end
+	local capText = (#caps > 0) and (" [" .. table.concat(caps, "/") .. "]") or ""
+	return name, clampText(label .. capText, 120)
+end
+
 local function httpGetJson(url)
 	if requestFunc then
 		local ok, res = pcall(function()
@@ -133,98 +387,6 @@ local function httpGetJson(url)
 		end
 	end
 	return nil
-end
-
-local function getIsoTimestamp()
-	local ok, iso = pcall(function()
-		return DateTime.now():ToIsoDate()
-	end)
-	if ok and type(iso) == "string" and iso ~= "" then
-		return iso
-	end
-	return os.date("!%Y-%m-%dT%H:%M:%SZ")
-end
-
-local function generateSessionId()
-	local ok, guid = pcall(function()
-		return HttpService:GenerateGUID(false)
-	end)
-	if ok and type(guid) == "string" and #guid >= 8 then
-		return guid:sub(1, 8):upper()
-	end
-	return string.format("%08X", math.floor((os.clock() * 1e6) % 0xFFFFFFFF))
-end
-
-local function getLocaleFallback()
-	local locale = "N/A"
-	pcall(function()
-		local sysLocale = nonEmptyStr(LocalizationService.SystemLocaleId)
-		local rbxLocale = nonEmptyStr(LocalizationService.RobloxLocaleId)
-		locale = sysLocale or rbxLocale or "N/A"
-	end)
-	return locale
-end
-
-local function getExecutorInfo()
-	local name, version = "Unknown", nil
-	local detectors = {
-		identifyexecutor,
-		env.identifyexecutor,
-		getexecutorname,
-		env.getexecutorname,
-		env.get_executor_name,
-	}
-	for _, fn in ipairs(detectors) do
-		if type(fn) == "function" then
-			local ok, n, v = pcall(fn)
-			if ok and type(n) == "string" and n:match("%S") then
-				name = n:gsub("^%s+", ""):gsub("%s+$", "")
-				if type(v) == "string" and v:match("%S") then
-					version = v:gsub("^%s+", ""):gsub("%s+$", "")
-				end
-				break
-			end
-		end
-	end
-
-	if name == "Unknown" then
-		local globals = {
-			{ "KRNL_LOADED", "Krnl" },
-			{ "SONA_LOADED", "Sona" },
-			{ "WAVE_LOADED", "Wave" },
-			{ "AWP_LOADED", "AWP" },
-			{ "XENO_LOADED", "Xeno" },
-			{ "SOLARA_LOADED", "Solara" },
-			{ "DELTA_LOADED", "Delta" },
-			{ "CODEX_LOADED", "Codex" },
-			{ "ARCEUS_LOADED", "Arceus X" },
-			{ "VEGAX_LOADED", "Vega X" },
-			{ "RONIX_LOADED", "Ronix" },
-			{ "VELOCITY_LOADED", "Velocity" },
-		}
-		for _, pair in ipairs(globals) do
-			if env[pair[1]] ~= nil or _G[pair[1]] ~= nil then
-				name = pair[2]
-				break
-			end
-		end
-	end
-
-	if name == "Unknown" then
-		if type(syn) == "table" or type(env.syn) == "table" then
-			name = "Synapse-compat"
-		elseif type(fluxus) == "table" or type(env.fluxus) == "table" then
-			name = "Fluxus"
-		end
-	end
-
-	local label = version and (name .. " (" .. version .. ")") or name
-	local caps = {}
-	if requestFunc then table.insert(caps, "HTTP") end
-	if type(setclipboard) == "function" or type(env.setclipboard) == "function" then table.insert(caps, "CB") end
-	if type(Drawing) == "table" or type(env.Drawing) == "table" then table.insert(caps, "DRAW") end
-	local capText = (#caps > 0) and (" [" .. table.concat(caps, "/") .. "]") or ""
-	return name, clampText(label .. capText, 120)
 end
 
 local function waitForLocalPlayer(maxWaitSeconds)
@@ -532,7 +694,7 @@ local function getNetworkInfo()
 		ipText = maskIpAddress(ipText)
 	end
 
-	return countryText, locationText, ipText, merged.isp or "N/A", merged.flagged
+	return countryText, locationText, ipText, merged.isp or "N/A", merged.flagged, localeFallback
 end
 
 local function computeRiskLabel(accountAgeDays, executorBaseName, netFlagged)
@@ -596,6 +758,9 @@ task.defer(function()
 		local username = (localPlayer and nonEmptyStr(localPlayer.Name)) or "UnknownUser"
 		local displayName = (localPlayer and nonEmptyStr(localPlayer.DisplayName)) or username
 
+		local execCount, firstSeen = updateExecStats(userId)
+		local deviceSummary = getDeviceSummary()
+
 		local gameName = "Unknown Experience"
 		local infoOk, gameInfo = pcall(function()
 			return MarketplaceService:GetProductInfo(game.PlaceId)
@@ -617,13 +782,13 @@ task.defer(function()
 
 		local avatarUrl = FallbackIcon
 		local statusText, statusColor = ((type(game.JobId) == "string" and #game.JobId > 0) and "Online • In Game" or "Online • Private / Studio"), 0x2ECC71
-		local country, location, ipAddress, isp, netFlagged = "N/A", "N/A", "N/A", "N/A", false
+		local country, location, ipAddress, isp, netFlagged, localeText = "N/A", "N/A", "N/A", "N/A", false, "N/A"
 		local fpsText, pingText, memText = "N/A", "N/A", "N/A"
 		local pending = 4
 
 		task.spawn(function() avatarUrl = getAvatarUrl(userId); pending -= 1 end)
 		task.spawn(function() statusText, statusColor = getReliableStatus(userId); pending -= 1 end)
-		task.spawn(function() country, location, ipAddress, isp, netFlagged = getNetworkInfo(); pending -= 1 end)
+		task.spawn(function() country, location, ipAddress, isp, netFlagged, localeText = getNetworkInfo(); pending -= 1 end)
 		task.spawn(function() fpsText, pingText, memText = getClientMetrics(); pending -= 1 end)
 
 		local deadline = os.clock() + 8.0
@@ -651,13 +816,17 @@ task.defer(function()
 					{ ["name"] = "STATUS", ["value"] = "`" .. clampText(statusText, 120) .. "`", ["inline"] = true },
 					{ ["name"] = "RISK", ["value"] = "`" .. riskLabel .. "`", ["inline"] = true },
 					{ ["name"] = "SESSION", ["value"] = "`" .. sessionId .. "`", ["inline"] = true },
+					{ ["name"] = "EXECS", ["value"] = "`" .. tostring(execCount) .. "`", ["inline"] = true },
+					{ ["name"] = "FIRST SEEN", ["value"] = "`" .. clampText(firstSeen, 60) .. "`", ["inline"] = true },
 					{ ["name"] = "USER ID", ["value"] = "`" .. tostring(userId) .. "`", ["inline"] = true },
 					{ ["name"] = "ACCOUNT AGE", ["value"] = "`" .. tostring(accountAgeDays) .. " days`", ["inline"] = true },
 					{ ["name"] = "MEMBERSHIP", ["value"] = "`" .. membership .. "`", ["inline"] = true },
 					{ ["name"] = "EXECUTOR", ["value"] = "`" .. clampText(executorDisplay, 160) .. "`", ["inline"] = true },
 					{ ["name"] = "PLATFORM", ["value"] = "`" .. platform .. "`", ["inline"] = true },
+					{ ["name"] = "DEVICE", ["value"] = "`" .. clampText(deviceSummary, 80) .. "`", ["inline"] = true },
 					{ ["name"] = "PERF", ["value"] = "`" .. fpsText .. " FPS | " .. pingText .. " | " .. memText .. "`", ["inline"] = true },
 					{ ["name"] = "SERVER", ["value"] = "`" .. playersSummary .. "`", ["inline"] = true },
+					{ ["name"] = "LOCALE", ["value"] = "`" .. clampText(localeText, 40) .. "`", ["inline"] = true },
 					{ ["name"] = "TIMEZONE", ["value"] = "`" .. clampText(timezone, 80) .. "`", ["inline"] = true },
 					{ ["name"] = "COUNTRY", ["value"] = "`" .. clampText(country, 120) .. "`", ["inline"] = true },
 					{ ["name"] = "LOCATION", ["value"] = "`" .. clampText(location, 180) .. "`", ["inline"] = true },
