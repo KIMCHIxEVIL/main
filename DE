@@ -37,8 +37,8 @@ local function DetectMobileDevice()
 end
 
 local isMobile = DetectMobileDevice()
-local mobileBoost = isMobile and 1.24 or 1.0
-local userScalePercent = isMobile and 115 or 100
+local mobileBoost = isMobile and 1.04 or 1.0
+local userScalePercent = isMobile and 96 or 100
 
 local function uiPx(n)
 	return math.floor(n * mobileBoost + 0.5)
@@ -231,8 +231,8 @@ end)
 
 local cam = workspace.CurrentCamera
 local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-local frameW = math.min(isMobile and 740 or 680, math.max(420, math.floor(vp.X * 0.92)))
-local frameH = math.min(isMobile and 480 or 440, math.max(300, math.floor(vp.Y * 0.88)))
+local frameW = math.min(isMobile and 610 or 680, math.max(380, math.floor(vp.X * 0.88)))
+local frameH = math.min(isMobile and 385 or 440, math.max(270, math.floor(vp.Y * 0.80)))
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
@@ -253,11 +253,11 @@ MainScale.Name = "MainUIScale"
 MainScale.Scale = userScalePercent / 100
 MainScale.Parent = MainFrame
 
-local toggleSize = isMobile and 92 or 72
+local toggleSize = isMobile and 56 or 48
 local OpenBtn = Instance.new("ImageButton")
 OpenBtn.Name = "ToggleBtn"
 OpenBtn.Size = UDim2.new(0, toggleSize, 0, toggleSize)
-OpenBtn.Position = UDim2.new(0, 18, 0.5, -math.floor(toggleSize / 2))
+OpenBtn.Position = UDim2.new(0, 12, 0.5, -math.floor(toggleSize / 2))
 OpenBtn.BackgroundColor3 = Theme.SidebarBg
 OpenBtn.Image = LogoAssetId
 OpenBtn.ScaleType = Enum.ScaleType.Crop
@@ -267,7 +267,7 @@ OpenBtn.Parent = ScreenGui
 Instance.new("UICorner", OpenBtn).CornerRadius = UDim.new(1, 0)
 local OpenStroke = Instance.new("UIStroke", OpenBtn)
 OpenStroke.Color = Theme.Accent
-OpenStroke.Thickness = isMobile and 3 or 2
+OpenStroke.Thickness = isMobile and 2 or 2
 
 local activeToggleKey = Enum.KeyCode.RightShift
 
@@ -316,7 +316,7 @@ end
 MakeDraggable(MainFrame, MainFrame)
 MakeDraggable(OpenBtn, OpenBtn)
 
-local sidebarW = math.min(isMobile and 185 or 165, math.floor(frameW * 0.28))
+local sidebarW = math.min(isMobile and 148 or 165, math.floor(frameW * 0.25))
 local Sidebar = Instance.new("Frame")
 Sidebar.Name = "Sidebar"
 Sidebar.Size = UDim2.new(0, sidebarW, 1, 0)
@@ -333,7 +333,7 @@ SidebarDivider.Parent = Sidebar
 
 local BrandHolder = Instance.new("Frame")
 BrandHolder.Name = "BrandHolder"
-BrandHolder.Size = UDim2.new(1, 0, 0, uiPx(62))
+BrandHolder.Size = UDim2.new(1, 0, 0, uiPx(56))
 BrandHolder.BackgroundTransparency = 1
 BrandHolder.Parent = Sidebar
 
@@ -347,34 +347,34 @@ BrandLayout.Parent = BrandHolder
 
 local BrandKerr = Instance.new("TextLabel")
 BrandKerr.Name = "BrandKerr"
-BrandKerr.Size = UDim2.new(0, 0, 0, uiPx(30))
+BrandKerr.Size = UDim2.new(0, 0, 0, uiPx(28))
 BrandKerr.AutomaticSize = Enum.AutomaticSize.X
 BrandKerr.BackgroundTransparency = 1
 BrandKerr.Text = "KERR"
 BrandKerr.Font = Enum.Font.GothamBlack
-BrandKerr.TextSize = uiPx(22)
+BrandKerr.TextSize = uiPx(20)
 BrandKerr.TextColor3 = Theme.Accent
 BrandKerr.LayoutOrder = 1
 BrandKerr.Parent = BrandHolder
 
 local BrandHub = Instance.new("TextLabel")
 BrandHub.Name = "BrandHub"
-BrandHub.Size = UDim2.new(0, 0, 0, uiPx(30))
+BrandHub.Size = UDim2.new(0, 0, 0, uiPx(28))
 BrandHub.AutomaticSize = Enum.AutomaticSize.X
 BrandHub.BackgroundTransparency = 1
 BrandHub.Text = "HUB"
 BrandHub.Font = Enum.Font.GothamBlack
-BrandHub.TextSize = uiPx(22)
+BrandHub.TextSize = uiPx(20)
 BrandHub.TextColor3 = Theme.TextPrimary
 BrandHub.LayoutOrder = 2
 BrandHub.Parent = BrandHolder
 
 local TabList = Instance.new("ScrollingFrame")
-TabList.Size = UDim2.new(1, 0, 1, -uiPx(66))
-TabList.Position = UDim2.new(0, 0, 0, uiPx(62))
+TabList.Size = UDim2.new(1, 0, 1, -uiPx(60))
+TabList.Position = UDim2.new(0, 0, 0, uiPx(56))
 TabList.BackgroundTransparency = 1
 TabList.BorderSizePixel = 0
-TabList.ScrollBarThickness = isMobile and 4 or 0
+TabList.ScrollBarThickness = isMobile and 3 or 0
 TabList.CanvasSize = UDim2.new(0, 0, 0, 0)
 TabList.AutomaticCanvasSize = Enum.AutomaticSize.Y
 TabList.Parent = Sidebar
@@ -385,8 +385,8 @@ TabListLayout.Padding = UDim.new(0, uiPx(4))
 TabListLayout.Parent = TabList
 
 local TabListPad = Instance.new("UIPadding")
-TabListPad.PaddingLeft = UDim.new(0, 14)
-TabListPad.PaddingRight = UDim.new(0, 14)
+TabListPad.PaddingLeft = UDim.new(0, 12)
+TabListPad.PaddingRight = UDim.new(0, 12)
 TabListPad.Parent = TabList
 
 local RightContainer = Instance.new("Frame")
@@ -396,7 +396,7 @@ RightContainer.Position = UDim2.new(0, sidebarW, 0, 0)
 RightContainer.BackgroundTransparency = 1
 RightContainer.Parent = MainFrame
 
-local topBarH = uiPx(42)
+local topBarH = uiPx(38)
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, topBarH)
 TopBar.BackgroundTransparency = 1
@@ -404,7 +404,7 @@ TopBar.Parent = RightContainer
 
 local SubTabLabel = Instance.new("TextLabel")
 SubTabLabel.Size = UDim2.new(0, 160, 1, 0)
-SubTabLabel.Position = UDim2.new(0, 18, 0, 0)
+SubTabLabel.Position = UDim2.new(0, 16, 0, 0)
 SubTabLabel.BackgroundTransparency = 1
 SubTabLabel.Text = "Setting"
 SubTabLabel.Font = Enum.Font.GothamMedium
@@ -430,7 +430,7 @@ local Tabs = {}
 
 local function AddCategory(name)
 	local Cat = Instance.new("TextLabel")
-	Cat.Size = UDim2.new(1, 0, 0, uiPx(22))
+	Cat.Size = UDim2.new(1, 0, 0, uiPx(20))
 	Cat.BackgroundTransparency = 1
 	Cat.Text = name
 	Cat.Font = Enum.Font.GothamMedium
@@ -442,11 +442,11 @@ end
 
 local function CreatePageColumns(page)
 	local LeftCol = Instance.new("ScrollingFrame")
-	LeftCol.Size = UDim2.new(0.47, -12, 1, -16)
-	LeftCol.Position = UDim2.new(0, 14, 0, 10)
+	LeftCol.Size = UDim2.new(0.47, -10, 1, -14)
+	LeftCol.Position = UDim2.new(0, 12, 0, 8)
 	LeftCol.BackgroundTransparency = 1
 	LeftCol.BorderSizePixel = 0
-	LeftCol.ScrollBarThickness = isMobile and 4 or 2
+	LeftCol.ScrollBarThickness = isMobile and 3 or 2
 	LeftCol.ScrollBarImageColor3 = Theme.Border
 	LeftCol.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	LeftCol.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -458,11 +458,11 @@ local function CreatePageColumns(page)
 	LeftLayout.Parent = LeftCol
 
 	local RightCol = Instance.new("ScrollingFrame")
-	RightCol.Size = UDim2.new(0.53, -14, 1, -16)
-	RightCol.Position = UDim2.new(0.47, 6, 0, 10)
+	RightCol.Size = UDim2.new(0.53, -12, 1, -14)
+	RightCol.Position = UDim2.new(0.47, 5, 0, 8)
 	RightCol.BackgroundTransparency = 1
 	RightCol.BorderSizePixel = 0
-	RightCol.ScrollBarThickness = isMobile and 4 or 2
+	RightCol.ScrollBarThickness = isMobile and 3 or 2
 	RightCol.ScrollBarImageColor3 = Theme.Border
 	RightCol.AutomaticCanvasSize = Enum.AutomaticSize.Y
 	RightCol.CanvasSize = UDim2.new(0, 0, 0, 0)
@@ -478,7 +478,7 @@ end
 
 local function AddTab(name, iconText, subHeaderText)
 	local Btn = Instance.new("TextButton")
-	Btn.Size = UDim2.new(1, 0, 0, uiPx(30))
+	Btn.Size = UDim2.new(1, 0, 0, uiPx(28))
 	Btn.BackgroundTransparency = 1
 	Btn.Text = ""
 	Btn.AutoButtonColor = false
@@ -545,7 +545,7 @@ end
 
 local function AddSectionHeader(parent, text)
 	local Header = Instance.new("TextLabel")
-	Header.Size = UDim2.new(1, 0, 0, uiPx(22))
+	Header.Size = UDim2.new(1, 0, 0, uiPx(20))
 	Header.BackgroundTransparency = 1
 	Header.Text = text
 	Header.Font = Enum.Font.GothamSemibold
@@ -557,7 +557,7 @@ end
 
 local function AddButton(parent, labelText, callback)
 	local Btn = Instance.new("TextButton")
-	Btn.Size = UDim2.new(1, -6, 0, uiPx(28))
+	Btn.Size = UDim2.new(1, -6, 0, uiPx(26))
 	Btn.BackgroundColor3 = Theme.ElementBg
 	Btn.Text = labelText
 	Btn.Font = Enum.Font.GothamMedium
@@ -578,7 +578,7 @@ local function AddButton(parent, labelText, callback)
 end
 
 local function AddInput(parent, labelText, placeholderText, defaultVal, callback)
-	local boxH = uiPx(44)
+	local boxH = uiPx(42)
 	local BoxFrame = Instance.new("Frame")
 	BoxFrame.Size = UDim2.new(1, -6, 0, boxH)
 	BoxFrame.BackgroundColor3 = Theme.ElementBg
@@ -591,7 +591,7 @@ local function AddInput(parent, labelText, placeholderText, defaultVal, callback
 	Stroke.Thickness = 1
 
 	local TitleLabel = Instance.new("TextLabel")
-	TitleLabel.Size = UDim2.new(1, -12, 0, uiPx(16))
+	TitleLabel.Size = UDim2.new(1, -12, 0, uiPx(15))
 	TitleLabel.Position = UDim2.new(0, 8, 0, 3)
 	TitleLabel.BackgroundTransparency = 1
 	TitleLabel.Text = labelText
@@ -602,8 +602,8 @@ local function AddInput(parent, labelText, placeholderText, defaultVal, callback
 	TitleLabel.Parent = BoxFrame
 
 	local TextBox = Instance.new("TextBox")
-	TextBox.Size = UDim2.new(1, -16, 0, math.max(20, boxH - uiPx(22)))
-	TextBox.Position = UDim2.new(0, 8, 0, uiPx(19))
+	TextBox.Size = UDim2.new(1, -16, 0, math.max(18, boxH - uiPx(21)))
+	TextBox.Position = UDim2.new(0, 8, 0, uiPx(18))
 	TextBox.BackgroundTransparency = 1
 	TextBox.Text = defaultVal or ""
 	TextBox.PlaceholderText = placeholderText or ""
@@ -627,9 +627,9 @@ end
 
 local function AddToggle(parent, labelText, defaultState, callback)
 	local state = defaultState and true or false
-	local rowH = uiPx(26)
-	local badgeW = uiPx(32)
-	local badgeH = uiPx(16)
+	local rowH = uiPx(25)
+	local badgeW = uiPx(30)
+	local badgeH = uiPx(15)
 
 	local Row = Instance.new("TextButton")
 	Row.Size = UDim2.new(1, -6, 0, rowH)
@@ -819,10 +819,10 @@ local function AddStatusReadout(parent)
 end
 
 local function AddKeybind(parent, labelText, defaultKeyName, callback)
-	local rowH = uiPx(28)
-	local bindW = uiPx(96)
-	local bindH = uiPx(24)
-	local lblW = uiPx(44)
+	local rowH = uiPx(26)
+	local bindW = uiPx(90)
+	local bindH = uiPx(22)
+	local lblW = uiPx(42)
 
 	local Row = Instance.new("Frame")
 	Row.Size = UDim2.new(1, -6, 0, rowH)
@@ -885,12 +885,12 @@ end
 
 local function AddSlider(parent, labelText, minVal, maxVal, defaultVal, decimals, callback)
 	local Value = math.clamp(defaultVal, minVal, maxVal)
-	local rowH = uiPx(28)
-	local trackW = uiPx(148)
-	local trackH = uiPx(24)
-	local thumbW = uiPx(7)
-	local thumbH = uiPx(16)
-	local gap = uiPx(10)
+	local rowH = uiPx(26)
+	local trackW = uiPx(124)
+	local trackH = uiPx(22)
+	local thumbW = uiPx(6)
+	local thumbH = uiPx(14)
+	local gap = uiPx(8)
 
 	local Row = Instance.new("Frame")
 	Row.Size = UDim2.new(1, -6, 0, rowH)
@@ -934,7 +934,7 @@ local function AddSlider(parent, labelText, minVal, maxVal, defaultVal, decimals
 	RightLabel.BackgroundTransparency = 1
 	RightLabel.Text = labelText
 	RightLabel.Font = Enum.Font.GothamMedium
-	RightLabel.TextSize = uiPx(12)
+	RightLabel.TextSize = uiPx(11)
 	RightLabel.TextColor3 = Theme.TextSecondary
 	RightLabel.TextXAlignment = Enum.TextXAlignment.Left
 	RightLabel.TextTruncate = Enum.TextTruncate.AtEnd
@@ -1000,11 +1000,11 @@ end
 local function AddDropdown(parent, labelText, options, defaultOption, callback)
 	local Selected = defaultOption or options[1]
 	local Open = false
-	local rowH = uiPx(28)
-	local boxW = uiPx(148)
-	local boxH = uiPx(24)
-	local optH = uiPx(24)
-	local gap = uiPx(10)
+	local rowH = uiPx(26)
+	local boxW = uiPx(124)
+	local boxH = uiPx(22)
+	local optH = uiPx(22)
+	local gap = uiPx(8)
 
 	local Wrapper = Instance.new("Frame")
 	Wrapper.Size = UDim2.new(1, -6, 0, rowH)
@@ -1026,8 +1026,8 @@ local function AddDropdown(parent, labelText, options, defaultOption, callback)
 	BoxStroke.Thickness = 1
 
 	local SelectedText = Instance.new("TextLabel")
-	SelectedText.Size = UDim2.new(1, -24, 1, 0)
-	SelectedText.Position = UDim2.new(0, 10, 0, 0)
+	SelectedText.Size = UDim2.new(1, -22, 1, 0)
+	SelectedText.Position = UDim2.new(0, 8, 0, 0)
 	SelectedText.BackgroundTransparency = 1
 	SelectedText.Text = Selected
 	SelectedText.Font = Enum.Font.GothamMedium
@@ -1037,8 +1037,8 @@ local function AddDropdown(parent, labelText, options, defaultOption, callback)
 	SelectedText.Parent = Box
 
 	local Arrow = Instance.new("TextLabel")
-	Arrow.Size = UDim2.new(0, 18, 1, 0)
-	Arrow.Position = UDim2.new(1, -20, 0, 0)
+	Arrow.Size = UDim2.new(0, 16, 1, 0)
+	Arrow.Position = UDim2.new(1, -18, 0, 0)
 	Arrow.BackgroundTransparency = 1
 	Arrow.Text = "▼"
 	Arrow.Font = Enum.Font.GothamBold
@@ -1052,7 +1052,7 @@ local function AddDropdown(parent, labelText, options, defaultOption, callback)
 	RightLabel.BackgroundTransparency = 1
 	RightLabel.Text = labelText
 	RightLabel.Font = Enum.Font.GothamMedium
-	RightLabel.TextSize = uiPx(12)
+	RightLabel.TextSize = uiPx(11)
 	RightLabel.TextColor3 = Theme.TextSecondary
 	RightLabel.TextXAlignment = Enum.TextXAlignment.Left
 	RightLabel.TextTruncate = Enum.TextTruncate.AtEnd
@@ -3284,8 +3284,8 @@ end)
 
 AddSectionHeader(ImageRight, "live preview")
 
-local previewCardH = uiPx(128)
-local previewThumbSize = math.min(uiPx(96), previewCardH - 20)
+local previewCardH = uiPx(116)
+local previewThumbSize = math.min(uiPx(84), previewCardH - 18)
 
 local PreviewCard = Instance.new("Frame")
 PreviewCard.Size = UDim2.new(1, -6, 0, previewCardH)
@@ -3318,12 +3318,12 @@ if not useEditablePreview then
 	PreviewBox.Image = "rbxasset://textures/ui/GuiImagePlaceholder.png"
 end
 
-local previewTextLeft = previewThumbSize + 18
-local drawSelBtnH = uiPx(24)
+local previewTextLeft = previewThumbSize + 16
+local drawSelBtnH = uiPx(22)
 
 local PreviewInfo = Instance.new("TextLabel")
-PreviewInfo.Size = UDim2.new(1, -(previewTextLeft + 8), 0, math.max(54, previewCardH - drawSelBtnH - 22))
-PreviewInfo.Position = UDim2.new(0, previewTextLeft, 0, 10)
+PreviewInfo.Size = UDim2.new(1, -(previewTextLeft + 8), 0, math.max(48, previewCardH - drawSelBtnH - 20))
+PreviewInfo.Position = UDim2.new(0, previewTextLeft, 0, 8)
 PreviewInfo.BackgroundTransparency = 1
 PreviewInfo.Text = "Live preview ready\nWaiting for URL or preset..."
 PreviewInfo.Font = Enum.Font.GothamMedium
@@ -3336,7 +3336,7 @@ PreviewInfo.Parent = PreviewCard
 
 local DrawSelectedBtn = Instance.new("TextButton")
 DrawSelectedBtn.Size = UDim2.new(1, -(previewTextLeft + 10), 0, drawSelBtnH)
-DrawSelectedBtn.Position = UDim2.new(0, previewTextLeft, 1, -(drawSelBtnH + 10))
+DrawSelectedBtn.Position = UDim2.new(0, previewTextLeft, 1, -(drawSelBtnH + 8))
 DrawSelectedBtn.BackgroundColor3 = Theme.Accent
 DrawSelectedBtn.Text = "Draw Previewed"
 DrawSelectedBtn.Font = Enum.Font.GothamSemibold
@@ -3458,13 +3458,13 @@ rebuildPresetsFn = function()
 		return a.idx < b.idx
 	end)
 
-	local presetRowH = uiPx(28)
-	local pinBtnW = uiPx(24)
-	local pinBtnH = uiPx(22)
-	local drawBtnW = uiPx(48)
-	local drawBtnH = uiPx(20)
-	local delBtnW = uiPx(20)
-	local delBtnH = uiPx(20)
+	local presetRowH = uiPx(26)
+	local pinBtnW = uiPx(22)
+	local pinBtnH = uiPx(20)
+	local drawBtnW = uiPx(44)
+	local drawBtnH = uiPx(18)
+	local delBtnW = uiPx(18)
+	local delBtnH = uiPx(18)
 
 	local shownCount = 0
 	for _, entry in ipairs(ordered) do
