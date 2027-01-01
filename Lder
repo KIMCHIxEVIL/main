@@ -45,7 +45,7 @@ local Config = {
 			AccentTop = Color3.fromRGB(235, 235, 238),
 			AccentBottom = Color3.fromRGB(12, 12, 14),
 			OnRun = function()
-				loadstring(game:HttpGet("https://raw.githubusercontent.com/KerrHub/main.lua/refs/heads/main/One%20Tap.lua"))()
+				loadstring(game:HttpGet("https://raw.githubusercontent.com/KIMCHIxEVIL/main/refs/heads/main/oneTP"))()
 			end,
 		},
 		{
